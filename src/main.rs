@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod cards;
+mod cards_page;
 mod filter;
 mod reader;
 mod roster;

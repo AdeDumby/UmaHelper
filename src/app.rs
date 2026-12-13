@@ -7,6 +7,8 @@ use eframe::egui;
 use image::{RgbImage, RgbaImage};
 
 use crate::{
+    cards::Cards,
+    cards_page::CardsPage,
     filter::Filter,
     reader::{self, Tile},
     roster::{Confirmed, Roster},
@@ -19,6 +21,7 @@ const MIN_TILES: usize = 3;
 struct Data {
     store: Store,
     roster: Roster,
+    cards: Cards,
 }
 
 /// One tile under review.
@@ -42,6 +45,7 @@ struct Pending {
 enum Page {
     Import,
     Umas,
+    Cards,
 }
 
 pub struct App {
@@ -52,13 +56,19 @@ pub struct App {
     status: String,
     portraits: Vec<(u32, egui::TextureHandle)>,
     filter: Filter,
+    cards_page: CardsPage,
 }
 
 impl App {
     pub fn new(dir: &Path) -> Self {
         let data = Store::open(dir).and_then(|store| {
             let roster = Roster::open(dir)?;
-            Ok(Data { store, roster })
+            let cards = Cards::open(dir)?;
+            Ok(Data {
+                store,
+                roster,
+                cards,
+            })
         });
         Self {
             data,
@@ -68,6 +78,7 @@ impl App {
             status: String::new(),
             portraits: Vec::new(),
             filter: Filter::default(),
+            cards_page: CardsPage::default(),
         }
     }
 
@@ -118,6 +129,16 @@ impl App {
     fn take_input(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()));
         if let Some(path) = dropped {
+            if path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("mdb"))
+            {
+                if let Ok(data) = &mut self.data {
+                    self.cards_page.import(&mut data.cards, &path);
+                    self.page = Page::Cards;
+                }
+                return;
+            }
             let loaded = image::open(&path)
                 .map(|i| i.into_rgba8())
                 .with_context(|| format!("{}", path.display()));
@@ -340,6 +361,7 @@ impl eframe::App for App {
         egui::Panel::left("pages").show(ui, |ui| {
             ui.selectable_value(&mut self.page, Page::Import, "Import");
             ui.selectable_value(&mut self.page, Page::Umas, "My Umas");
+            ui.selectable_value(&mut self.page, Page::Cards, "My cards");
             ui.separator();
             if let Ok(data) = &self.data {
                 ui.label(format!("{} screenshots saved", data.store.entries.len()));
@@ -354,6 +376,11 @@ impl eframe::App for App {
             match self.page {
                 Page::Import => self.import_page(ui),
                 Page::Umas => self.umas_page(ui),
+                Page::Cards => {
+                    if let Ok(data) = &mut self.data {
+                        self.cards_page.show(ui, &mut data.cards);
+                    }
+                }
             }
         });
     }
