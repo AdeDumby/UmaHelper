@@ -10,6 +10,7 @@ Drop or paste a screenshot.
 - **Uma list** is read automatically: stars, potential and whether you own each Uma.
   Check the result, type each new Uma's name once, and save. She is recognised by her portrait
   after that. Only fully visible tiles are read, so scroll and add more screenshots to cover the list.
+- **My Umas** can be filtered by stars and potential.
 - Other screens are saved with the type you choose.
 
 Data stays on your PC, under `%APPDATA%\UmaHelper\data`.

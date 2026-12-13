@@ -1,12 +1,13 @@
 //! The window: import a screenshot, check what was read, save it.
 
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use anyhow::{Context, Result};
 use eframe::egui;
 use image::{RgbImage, RgbaImage};
 
 use crate::{
+    filter::Filter,
     reader::{self, Tile},
     roster::{Confirmed, Roster},
     store::{ScreenKind, Store},
@@ -50,6 +51,7 @@ pub struct App {
     kind: ScreenKind,
     status: String,
     portraits: Vec<(u32, egui::TextureHandle)>,
+    filter: Filter,
 }
 
 impl App {
@@ -65,6 +67,7 @@ impl App {
             kind: ScreenKind::UmaList,
             status: String::new(),
             portraits: Vec::new(),
+            filter: Filter::default(),
         }
     }
 
@@ -218,6 +221,23 @@ impl App {
         let Ok(data) = &mut self.data else { return };
         let owned = data.roster.umas.iter().filter(|u| u.owned).count();
         ui.heading(format!("{owned} Umas owned"));
+        choices(ui, "Stars", &mut self.filter.stars);
+        choices(ui, "Potential", &mut self.filter.potential);
+        if self.filter.is_active() {
+            let shown = data
+                .roster
+                .umas
+                .iter()
+                .filter(|u| u.owned && self.filter.matches(u))
+                .count();
+            ui.horizontal(|ui| {
+                ui.label(format!("{shown} shown"));
+                if ui.button("Clear filters").clicked() {
+                    self.filter = Filter::default();
+                }
+            });
+        }
+        ui.separator();
         ui.label(&self.status);
         if self.portraits.len() != data.roster.umas.len() {
             self.portraits = data
@@ -230,7 +250,9 @@ impl App {
         let mut renamed = false;
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::Grid::new("umas").striped(true).show(ui, |ui| {
-                for uma in data.roster.umas.iter_mut().filter(|u| u.owned) {
+                let filter = &self.filter;
+                let listed = data.roster.umas.iter_mut();
+                for uma in listed.filter(|u| u.owned && filter.matches(u)) {
                     if let Some((_, texture)) = self.portraits.iter().find(|p| p.0 == uma.id) {
                         ui.image(texture);
                     }
@@ -248,6 +270,19 @@ impl App {
             self.status = format!("Couldn't save: {e:#}");
         }
     }
+}
+
+/// A row of on/off buttons for the values 1 to 5.
+fn choices(ui: &mut egui::Ui, label: &str, chosen: &mut BTreeSet<u8>) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        for value in 1..=5 {
+            let on = chosen.contains(&value);
+            if ui.selectable_label(on, value.to_string()).clicked() && !chosen.remove(&value) {
+                chosen.insert(value);
+            }
+        }
+    });
 }
 
 /// What saving this row would do to the roster.
