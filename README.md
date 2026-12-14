@@ -22,6 +22,8 @@ Then drop or paste a screenshot.
 - **My cards** lists every support card. Mark the ones you own and set their limit break and level.
   Click a card to see its picture, boosts, skills and training events, double-click to mark it as owned.
   The size of the cards in the list is set in **Settings**.
+  Search by skill or boost names, and sort by rarity, level, name, how many skills or boosts a card
+  has, or how much of one boost (unique bonuses counted, at your level or the maximum).
   **Can level up** shows the owned cards below their level cap.
 - Clicking an Uma also shows her aptitudes and lists her unique skill, starting skills and what each
   potential level unlocks, with the skills

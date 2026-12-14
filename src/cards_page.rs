@@ -6,12 +6,13 @@ use eframe::egui;
 
 use crate::{
     art::{Art, Icon},
+    card_list::{self, Key, Sort},
     card_tile,
     cards::{Card, Cards, Kind, Owned},
     events,
     scroll::LeftScroll,
     skills,
-    textures::{Texture, Textures},
+    textures::{Texture, Textures, game_font},
 };
 
 /// A row takes as many cards as fit at this width (at the normal zoom), then
@@ -37,6 +38,10 @@ pub struct CardsPage {
     owned_only: bool,
     /// Only owned cards below the level their limit break allows.
     can_level: bool,
+    /// Parts of skill or boost names the cards must have.
+    ability: String,
+    sort: Sort,
+    ascending: bool,
     tab: Tab,
     pub status: String,
     /// Small copies for the grid.
@@ -68,6 +73,12 @@ impl CardsPage {
             ui.checkbox(&mut self.owned_only, "Owned only");
             ui.checkbox(&mut self.can_level, "Can level up");
         });
+        ui.horizontal(|ui| {
+            let hint = "Has skill or boost (commas for several)";
+            let field = egui::TextEdit::singleline(&mut self.ability).hint_text(hint);
+            ui.add(field.desired_width(280.0));
+            self.sort_controls(ui, cards);
+        });
         ui.horizontal_wrapped(|ui| {
             let dir = cards.art_dir();
             for (rarity, label) in [(3, "SSR"), (2, "SR"), (1, "R")] {
@@ -83,18 +94,26 @@ impl CardsPage {
         ui.separator();
 
         let search = self.search.to_lowercase();
-        let listed: Vec<Card> = cards
+        let mut listed: Vec<Card> = cards
             .released()
             .filter(|c| self.rarities.is_empty() || self.rarities.contains(&c.rarity))
             .filter(|c| self.kinds.is_empty() || self.kinds.contains(&c.kind))
             .filter(|c| !self.owned_only || cards.owned.contains_key(&c.id))
             .filter(|c| !self.can_level || can_level(c, cards.owned.get(&c.id)))
+            .filter(|c| card_list::has(c, &cards.skills, &cards.choices, &self.ability))
             .filter(|c| {
                 let name = format!("{} {}", c.character, c.title).to_lowercase();
                 name.contains(&search)
             })
             .cloned()
             .collect();
+        if self.sort != Sort::Rarity || self.ascending {
+            listed.sort_by_cached_key(|c| Ordered {
+                sort: self.sort.clone(),
+                ascending: self.ascending,
+                key: self.key(cards, c),
+            });
+        }
 
         let (across, width) = columns(ui.available_width() - BAR_SPACE, MIN_TILE * zoom);
         let rows = listed.len().div_ceil(across);
@@ -139,7 +158,78 @@ impl CardsPage {
         if response.double_clicked() {
             self.set_owned(cards, card.id, owned.is_none().then_some(NEW));
         }
+        self.sorted_by(ui, response.rect, cards, card);
         response.on_hover_text(format!("{} {}", card.character, card.title));
+    }
+
+    fn sort_controls(&mut self, ui: &mut egui::Ui, cards: &Cards) {
+        ui.label("Sort by");
+        let before = self.sort.clone();
+        egui::ComboBox::from_id_salt("card_sort")
+            .width(190.0)
+            .height(400.0)
+            .selected_text(self.sort.label())
+            .show_ui(ui, |ui| {
+                for sort in [
+                    Sort::Rarity,
+                    Sort::Level,
+                    Sort::Name,
+                    Sort::SkillCount,
+                    Sort::BoostCount,
+                ] {
+                    let label = sort.label().to_owned();
+                    ui.selectable_value(&mut self.sort, sort, label);
+                }
+                ui.separator();
+                for name in card_list::boost_names(&cards.all) {
+                    let sort = Sort::Boost(name.to_owned());
+                    ui.selectable_value(&mut self.sort, sort, name);
+                }
+            });
+        // Highest first, but names from A.
+        if self.sort != before {
+            self.ascending = self.sort == Sort::Name;
+        }
+        let direction = if self.ascending { "Asc" } else { "Desc" };
+        if ui.button(direction).clicked() {
+            self.ascending = !self.ascending;
+        }
+    }
+
+    fn key(&self, cards: &Cards, card: &Card) -> Key {
+        let owned = cards.owned.get(&card.id);
+        Key {
+            owned: owned.is_some(),
+            value: self.sort.value(card, owned, &cards.choices),
+            name: format!("{} {}", card.character, card.title).to_lowercase(),
+        }
+    }
+
+    /// The number a card is sorted by, above its bottom strip. Level is already
+    /// on the strip.
+    fn sorted_by(&self, ui: &egui::Ui, tile: egui::Rect, cards: &Cards, card: &Card) {
+        let owned = cards.owned.get(&card.id);
+        let Some(value) = self.sort.value(card, owned, &cards.choices) else {
+            return;
+        };
+        let text = match &self.sort {
+            Sort::Rarity | Sort::Level | Sort::Name => return,
+            Sort::SkillCount => format!("{value} skills"),
+            Sort::BoostCount => format!("{value} boosts"),
+            Sort::Boost(name) => {
+                let at = card_list::level(card, owned);
+                let percent = card_list::boost(card, name, at).is_some_and(|b| b.1);
+                amount(value, percent)
+            }
+        };
+        let width = tile.width();
+        let font = egui::FontId::new((width * 0.11).max(9.0), game_font());
+        let painter = ui.painter();
+        let text = painter.layout_no_wrap(text, font, egui::Color32::WHITE);
+        let centre = egui::pos2(tile.center().x, tile.bottom() - width * 0.29);
+        let place = egui::Rect::from_center_size(centre, text.size() + egui::vec2(10.0, 2.0));
+        painter.rect_filled(place, 6.0, egui::Color32::from_black_alpha(190));
+        painter.galley(place.min + egui::vec2(5.0, 1.0), text, egui::Color32::WHITE);
     }
 
     fn set_owned(&mut self, cards: &mut Cards, id: u32, entry: Option<Owned>) {
@@ -244,6 +334,33 @@ impl CardsPage {
     }
 }
 
+/// A card's place in the chosen order.
+struct Ordered {
+    sort: Sort,
+    ascending: bool,
+    key: Key,
+}
+
+impl Ord for Ordered {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.sort.compare(self.ascending, &self.key, &other.key)
+    }
+}
+
+impl PartialOrd for Ordered {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Ordered {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Ordered {}
+
 /// Whether an owned card is below its level cap.
 fn can_level(card: &Card, owned: Option<&Owned>) -> bool {
     owned.is_some_and(|o| o.level < card.level_cap(o.limit_break))
@@ -254,15 +371,9 @@ fn card_skills(ui: &mut egui::Ui, cards: &Cards, card: &Card) {
         ui.label("None.");
         return;
     }
-    let mut from_events: Vec<u32> = card
-        .events
-        .iter()
-        .filter_map(|e| cards.choices.get(&e.id))
-        .flat_map(|e| &e.choices)
-        .flat_map(|c| events::skills_in(&c.effect))
+    let from_events: Vec<u32> = card_list::event_skills(card, &cards.choices)
+        .into_iter()
         .collect();
-    from_events.sort_unstable();
-    from_events.dedup();
     egui::ScrollArea::vertical()
         .id_salt(("skills", card.id))
         .auto_shrink(false)

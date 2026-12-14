@@ -3,6 +3,7 @@
 
 mod app;
 mod art;
+mod card_list;
 mod card_reader;
 mod card_tile;
 mod cards;
