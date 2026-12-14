@@ -554,6 +554,7 @@ mod tests {
             unique: None,
             hints: Vec::new(),
             events: Vec::new(),
+            characters: Vec::new(),
         };
         let owned = |limit_break, level| Owned { limit_break, level };
         assert!(can_level(&card, Some(&owned(0, 29))));

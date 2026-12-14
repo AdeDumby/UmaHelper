@@ -239,26 +239,61 @@ pub struct Deck {
 }
 
 impl Deck {
-    /// Adds a card, or takes it out if it is already in. A card replaces one
-    /// of the same character, and a borrowed card replaces the other borrowed
-    /// one, as the game only allows one. Returns false if there is no room.
-    pub fn toggle(&mut self, cards: &Cards, id: u32) -> bool {
+    /// The card already in the deck that shows someone this one also shows.
+    pub fn clash<'a>(&self, cards: &'a Cards, card: &Card) -> Option<&'a Card> {
+        self.cards
+            .iter()
+            .filter_map(|&id| cards.all.iter().find(|c| c.id == id))
+            .find(|other| {
+                other.id != card.id && card.characters.iter().any(|c| other.characters.contains(c))
+            })
+    }
+
+    /// Takes out any card that shows this character, who is being trained.
+    pub fn leave_out(&mut self, cards: &Cards, character: u32) {
+        self.cards.retain(|&id| {
+            let card = cards.all.iter().find(|c| c.id == id);
+            card.is_none_or(|c| !c.characters.contains(&character))
+        });
+    }
+
+    /// Adds a card, or takes it out if it is already in. A borrowed card
+    /// replaces the other borrowed one, as the game only allows one.
+    pub fn toggle(&mut self, cards: &Cards, id: u32) -> Result<(), Refused> {
         if let Some(at) = self.cards.iter().position(|&c| c == id) {
             self.cards.remove(at);
-            return true;
+            return Ok(());
         }
-        let character = |id: u32| cards.all.iter().find(|c| c.id == id).map(|c| &c.character);
+        let Some(card) = cards.all.iter().find(|c| c.id == id) else {
+            return Ok(());
+        };
         let borrowed = !cards.owned.contains_key(&id);
-        let replaced = self.cards.iter().position(|&other| {
-            character(other) == character(id) || borrowed && !cards.owned.contains_key(&other)
-        });
-        match replaced {
+        let other = self
+            .cards
+            .iter()
+            .position(|c| borrowed && !cards.owned.contains_key(c));
+        // The one being replaced doesn't count against it.
+        let mut rest = self.clone();
+        if let Some(at) = other {
+            rest.cards.remove(at);
+        }
+        if let Some(clash) = rest.clash(cards, card) {
+            return Err(Refused::SameUma(clash.id));
+        }
+        match other {
             Some(at) => self.cards[at] = id,
             None if self.cards.len() < SIZE => self.cards.push(id),
-            None => return false,
+            None => return Err(Refused::Full),
         }
-        true
+        Ok(())
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refused {
+    Full,
+    /// This card in the deck already shows one of the same Umas.
+    SameUma(u32),
 }
 
 /// One boost over a whole deck.
@@ -414,5 +449,39 @@ mod tests {
         }
         println!("{checked} skills checked");
         assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
+    fn nobody_appears_twice_in_a_deck() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cards = Cards::open(dir.path()).unwrap();
+        let card = |id, characters: &[u32]| Card {
+            id,
+            character: String::new(),
+            title: String::new(),
+            rarity: 3,
+            kind: crate::cards::Kind::Speed,
+            released: 0,
+            effects: Vec::new(),
+            unique: None,
+            hints: Vec::new(),
+            events: Vec::new(),
+            characters: characters.to_vec(),
+        };
+        cards.all = vec![card(1, &[1001]), card(2, &[1002, 1001]), card(3, &[1002])];
+        for id in 1..=3 {
+            let owned = crate::cards::Owned {
+                limit_break: 0,
+                level: 1,
+            };
+            cards.owned.insert(id, owned);
+        }
+        let mut deck = Deck::default();
+        assert_eq!(deck.toggle(&cards, 1), Ok(()));
+        // A group card shares one of its members.
+        assert_eq!(deck.toggle(&cards, 2), Err(Refused::SameUma(1)));
+        assert_eq!(deck.toggle(&cards, 3), Ok(()));
+        deck.leave_out(&cards, 1001);
+        assert_eq!(deck.cards, [3]);
     }
 }

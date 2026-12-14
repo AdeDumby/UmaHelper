@@ -139,6 +139,7 @@ fn outdated(data: &Data) -> bool {
     !cards.all.is_empty()
         && (cards.skills.is_empty()
             || cards.skills.values().any(|s| s.rarely.is_none())
+            || cards.all.iter().any(|c| c.characters.is_empty())
             || data
                 .umas
                 .all

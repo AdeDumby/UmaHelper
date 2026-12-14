@@ -13,7 +13,7 @@ use crate::{
     card_list, card_tile,
     cards::{self, Card, Cards, Kind, Owned},
     cards_page::{BAR_SPACE, GAP, MIN_TILE, amount, columns, icon_toggle, load},
-    deck::{self, Build, Deck, RACE_BONUS_TARGET, Suits, Total},
+    deck::{self, Build, Deck, RACE_BONUS_TARGET, Refused, Suits, Total},
     scroll::LeftScroll,
     skills,
     textures::{Texture, Textures, game_font},
@@ -119,7 +119,11 @@ impl DeckPage {
         zoom: f32,
     ) {
         let before = self.deck.clone();
-        self.panel(ui, cards, umas, textures);
+        // Cards showing the Uma herself can't be in her deck.
+        if let Some(trainee) = self.deck.trainee.and_then(|id| umas.get(id)) {
+            self.deck.leave_out(cards, trainee.character());
+        }
+        self.panel(ui, cards, textures);
         ui.heading("Deck builder");
         self.race(ui, umas);
         self.filters(ui, cards);
@@ -246,19 +250,15 @@ impl DeckPage {
             ui.colored_label(ui.visuals().warn_fg_color, text);
             return;
         }
-        // A card of the Uma's own character can't be in her deck.
-        let herself = self
-            .deck
-            .trainee
-            .and_then(|id| umas.get(id))
-            .map(|t| &t.name);
+        let herself = self.deck.trainee.and_then(|id| umas.get(id));
+        let herself = herself.map(|t| t.character());
         let search = self.search.to_lowercase();
         let build = self.deck.build;
         let mut listed: Vec<Listed> = cards
             .released()
             .filter(|c| self.borrow || cards.owned.contains_key(&c.id))
             .filter(|c| self.kinds.is_empty() || self.kinds.contains(&c.kind))
-            .filter(|c| Some(&c.character) != herself)
+            .filter(|c| herself.is_none_or(|h| !c.characters.contains(&h)))
             .filter(|c| {
                 let name = format!("{} {}", c.character, c.title).to_lowercase();
                 name.contains(&search)
@@ -305,8 +305,18 @@ impl DeckPage {
         let card = entry.card;
         let owned = cards.owned.get(&card.id).copied();
         let response = self.tile(ui, width, cards, textures, card, owned);
-        if response.clicked() && !self.deck.toggle(cards, card.id) {
-            self.status = "The deck is full. Click one of its cards to take it out.".into();
+        if response.clicked() {
+            match self.deck.toggle(cards, card.id) {
+                Ok(()) => self.status.clear(),
+                Err(Refused::Full) => {
+                    self.status = "The deck is full. Click one of its cards to take it out.".into();
+                }
+                Err(Refused::SameUma(other)) => {
+                    let other = cards.all.iter().find(|c| c.id == other);
+                    let name = other.map_or("another card", |c| &c.character);
+                    self.status = format!("{name} in the deck already shows the same Uma.");
+                }
+            }
         }
 
         let text = match self.order {
@@ -321,8 +331,13 @@ impl DeckPage {
             }
         };
         pill(ui, response.rect, width * 0.29, &text);
-        if self.deck.cards.contains(&card.id) {
-            pill(ui, response.rect, response.rect.height() * 0.62, "In deck");
+        let state = if self.deck.cards.contains(&card.id) {
+            Some("In deck")
+        } else {
+            self.deck.clash(cards, card).map(|_| "Same Uma")
+        };
+        if let Some(state) = state {
+            pill(ui, response.rect, response.rect.height() * 0.62, state);
         }
 
         response.on_hover_ui(|ui| {
@@ -369,27 +384,12 @@ impl DeckPage {
     }
 
     /// The right column: the six places, then what they add up to.
-    fn panel(
-        &mut self,
-        ui: &mut egui::Ui,
-        cards: &Cards,
-        umas: &Trainees,
-        textures: &mut Textures,
-    ) {
+    fn panel(&mut self, ui: &mut egui::Ui, cards: &Cards, textures: &mut Textures) {
         egui::Panel::right("deck_panel")
             .exact_size(360.0)
             .resizable(false)
             .show(ui, |ui| {
                 self.slots(ui, cards, textures);
-                let herself = self.deck.trainee.and_then(|id| umas.get(id));
-                let clash = herself.is_some_and(|t| {
-                    let mut chosen = cards.all.iter().filter(|c| self.deck.cards.contains(&c.id));
-                    chosen.any(|c| c.character == t.name)
-                });
-                if clash {
-                    let text = "One card is of the Uma herself, which the game doesn't allow.";
-                    ui.colored_label(ui.visuals().warn_fg_color, text);
-                }
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.tab, Tab::Totals, "Totals");
@@ -443,7 +443,7 @@ impl DeckPage {
             });
         }
         if let Some(id) = removed {
-            self.deck.toggle(cards, id);
+            self.deck.cards.retain(|&c| c != id);
         }
     }
 }

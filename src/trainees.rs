@@ -108,6 +108,14 @@ pub struct Trainees {
     pub mine: BTreeMap<u32, Uma>,
 }
 
+impl Trainee {
+    /// The character's id, which her outfits share: the outfit id without its
+    /// last two digits.
+    pub fn character(&self) -> u32 {
+        self.id / 100
+    }
+}
+
 impl Trainees {
     pub fn open(dir: &Path) -> Result<Self> {
         fs::create_dir_all(dir.join("umas"))?;

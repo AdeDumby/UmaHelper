@@ -143,6 +143,10 @@ pub struct Card {
     pub hints: Vec<u32>,
     #[serde(default)]
     pub events: Vec<Event>,
+    /// The ids of everyone on the card: several for a group card. Empty in
+    /// lists imported by earlier versions.
+    #[serde(default)]
+    pub characters: Vec<u32>,
 }
 
 /// A training event a card can bring.
@@ -212,13 +216,28 @@ fn read_database(path: &Path) -> Result<Vec<Card>> {
             unique: None,
             hints: Vec::new(),
             events: Vec::new(),
+            characters: Vec::new(),
         });
     }
     for card in &mut cards {
         read_effects(&db, card).with_context(|| format!("card {}", card.id))?;
         read_training(&db, card).with_context(|| format!("card {}", card.id))?;
+        read_characters(&db, card).with_context(|| format!("card {}", card.id))?;
     }
     Ok(cards)
+}
+
+fn read_characters(db: &Connection, card: &mut Card) -> Result<()> {
+    // `support_card_group` lists who else is on a group card.
+    let mut query = db.prepare_cached(
+        "select chara_id from support_card_data where id = ?1
+         union select chara_id from support_card_group where support_card_id = ?1
+         order by 1",
+    )?;
+    card.characters = query
+        .query_map([card.id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(())
 }
 
 /// The hints and events a card brings to training.
@@ -453,6 +472,8 @@ mod tests {
              create table single_mode_story_data
                (story_id, support_card_id, support_chara_id, gallery_flag,
                 show_progress_1, show_progress_2);
+             create table support_card_group (support_card_id, chara_id);
+             insert into support_card_group values (30021, 9004), (30021, 1001);
              create table skill_data
                (id, rarity, precondition_1, condition_1, precondition_2, condition_2);
              insert into skill_data values (200512, 1, '', 'running_style==2', '', '');
@@ -499,6 +520,9 @@ mod tests {
         assert_eq!(card.effects[0].at(50), Some(25));
         assert_eq!(card.level_cap(2), 40);
         assert_eq!(card.hints, [200512]);
+        assert_eq!(card.characters, [1001]);
+        let group = cards.all.iter().find(|c| c.id == 30021).unwrap();
+        assert_eq!(group.characters, [1001, 9004]);
         let events: Vec<_> = card.events.iter().map(|e| (&*e.title, e.step)).collect();
         assert_eq!(events, [("First", 1), ("Shared", 0)]);
         assert_eq!(cards.skills[&200512].name, "Steadfast");
