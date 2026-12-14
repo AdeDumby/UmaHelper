@@ -395,7 +395,12 @@ impl eframe::App for App {
                 Page::Import => self.import_page(ui),
                 Page::Umas => {
                     if let Ok(data) = &mut self.data {
-                        import = self.umas_page.show(ui, &mut data.umas, &mut self.downloads);
+                        import = self.umas_page.show(
+                            ui,
+                            &mut data.umas,
+                            &mut self.downloads,
+                            &mut self.textures,
+                        );
                     }
                 }
                 Page::Cards => {

@@ -3,13 +3,14 @@
 use std::collections::{BTreeSet, HashMap, hash_map::Entry};
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Painter, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2,
+    self, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
 };
 
 use crate::{
     download::Downloads,
-    filter::Filter,
+    filter::{Filter, Sort},
     scroll::LeftScroll,
+    textures::{Texture, Textures, game_font},
     trainees::{Trainee, Trainees, Uma},
 };
 
@@ -26,6 +27,8 @@ pub struct UmasPage {
     search: String,
     filter: Filter,
     owned_only: bool,
+    sort: Sort,
+    ascending: bool,
     selected: Option<u32>,
     pub status: String,
     textures: HashMap<u32, egui::TextureHandle>,
@@ -39,6 +42,7 @@ impl UmasPage {
         ui: &mut egui::Ui,
         umas: &mut Trainees,
         downloads: &mut Downloads,
+        textures: &mut Textures,
     ) -> bool {
         self.details(ui, umas);
         let owned = umas.mine.values().filter(|u| u.owned).count();
@@ -50,6 +54,21 @@ impl UmasPage {
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search a name"));
             ui.checkbox(&mut self.owned_only, "Owned only");
+            ui.separator();
+            ui.label("Sort by");
+            for sort in Sort::ALL {
+                if ui
+                    .selectable_label(self.sort == sort, format!("{sort:?}"))
+                    .clicked()
+                {
+                    self.sort = sort;
+                    self.ascending = sort.starts_ascending();
+                }
+            }
+            let direction = if self.ascending { "Asc" } else { "Desc" };
+            if ui.button(direction).clicked() {
+                self.ascending = !self.ascending;
+            }
         });
         ui.horizontal(|ui| {
             choices(ui, "Stars", &mut self.filter.stars);
@@ -72,11 +91,11 @@ impl UmasPage {
             })
             .cloned()
             .collect();
-        // Yours first, best first, as the game sorts them.
-        listed.sort_by_key(|t| {
-            let mine = umas.mine.get(&t.id).filter(|u| u.owned);
-            let rank = mine.map(|u| (u.stars, u.potential));
-            (std::cmp::Reverse(rank), t.id)
+        let (sort, ascending) = (self.sort, self.ascending);
+        listed.sort_by(|a, b| {
+            let of = |t: &Trainee| umas.mine.get(&t.id).filter(|u| u.owned);
+            let names = [a, b].map(|t| format!("{} {}", t.name, t.title).to_lowercase());
+            sort.compare(ascending, (&names[0], of(a)), (&names[1], of(b)))
         });
 
         let across = ((ui.available_width() - BAR_SPACE) / (TILE + GAP)).max(1.0) as usize;
@@ -87,7 +106,7 @@ impl UmasPage {
             for row in range {
                 ui.horizontal(|ui| {
                     for trainee in listed.iter().skip(row * across).take(across) {
-                        self.tile(ui, umas, trainee);
+                        self.tile(ui, umas, textures, trainee);
                     }
                 });
             }
@@ -96,7 +115,13 @@ impl UmasPage {
         import
     }
 
-    fn tile(&mut self, ui: &mut egui::Ui, umas: &Trainees, trainee: &Trainee) {
+    fn tile(
+        &mut self,
+        ui: &mut egui::Ui,
+        umas: &Trainees,
+        textures: &mut Textures,
+        trainee: &Trainee,
+    ) {
         let size = vec2(TILE, TILE * ASPECT + UNDER);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         if response.clicked() {
@@ -111,6 +136,8 @@ impl UmasPage {
         let texture = self.texture(ui.ctx(), umas, trainee.id);
         let weak = ui.visuals().weak_text_color();
         let text = ui.visuals().text_color();
+        let full = textures.get(ui.ctx(), Texture::StarFull);
+        let empty = textures.get(ui.ctx(), Texture::StarEmpty);
         let painter = ui.painter();
         match texture {
             Some(texture) => {
@@ -135,18 +162,10 @@ impl UmasPage {
         }
         if let Some(uma) = owned {
             let middle = picture.bottom() + 9.0;
-            stars(painter, pos2(picture.center().x, middle), uma.stars);
-            let potential = match uma.potential {
-                Some(level) => format!("Potential Lvl {level}"),
-                None => "Potential ?".into(),
-            };
-            painter.text(
-                pos2(picture.center().x, middle + 16.0),
-                Align2::CENTER_CENTER,
-                potential,
-                FontId::proportional(12.0),
-                text,
-            );
+            let centre = pos2(picture.center().x, middle);
+            stars(painter, centre, uma.stars, &full, &empty);
+            let at = pos2(picture.center().x, middle + 16.0);
+            potential_label(painter, at, uma.potential);
         }
         if self.selected == Some(trainee.id) {
             let outline = Stroke::new(3.0, Color32::from_rgb(120, 220, 60));
@@ -231,28 +250,47 @@ impl UmasPage {
     }
 }
 
-/// Five stars, the filled ones gold.
-fn stars(painter: &Painter, centre: egui::Pos2, filled: u8) {
+/// Five stars, each a little over its neighbour as in the game.
+fn stars(
+    painter: &Painter,
+    centre: egui::Pos2,
+    filled: u8,
+    full: &egui::TextureHandle,
+    empty: &egui::TextureHandle,
+) {
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     for n in 0..5u8 {
-        let at = centre + vec2((f32::from(n) - 2.0) * 16.0, 0.0);
-        let color = if n < filled {
-            Color32::from_rgb(255, 196, 40)
-        } else {
-            Color32::from_gray(90)
-        };
-        let points: Vec<_> = (0..10u8)
-            .map(|k| {
-                let angle = f32::from(k) * std::f32::consts::PI / 5.0;
-                let radius = if k % 2 == 0 { 8.0 } else { 3.8 };
-                at + vec2(angle.sin(), -angle.cos()) * radius
-            })
-            .collect();
-        // A star isn't convex: draw it as triangles round its middle.
-        for k in 0..10 {
-            let triangle = vec![at, points[k], points[(k + 1) % 10]];
-            painter.add(Shape::convex_polygon(triangle, color, Stroke::NONE));
-        }
+        let at = centre + vec2((f32::from(n) - 2.0) * 17.0, 0.0);
+        let texture = if n < filled { full } else { empty };
+        let place = Rect::from_center_size(at, vec2(20.0, 20.0));
+        painter.image(texture.id(), place, uv, Color32::WHITE);
     }
+}
+
+/// "Potential Lvl" with a white edge: orange from level 3, purple below.
+fn potential_label(painter: &Painter, at: egui::Pos2, potential: Option<u8>) {
+    let (text, color) = match potential {
+        Some(level) => {
+            let color = if level >= 3 {
+                Color32::from_rgb(222, 132, 20)
+            } else {
+                Color32::from_rgb(124, 116, 186)
+            };
+            (format!("Potential Lvl {level}"), color)
+        }
+        None => ("Potential ?".into(), Color32::from_gray(110)),
+    };
+    let font = FontId::new(12.5, game_font());
+    let write = |offset, color| {
+        let at = at + offset;
+        painter.text(at, Align2::CENTER_CENTER, &text, font.clone(), color);
+    };
+    // The edge is the same words, nudged all the way round.
+    for step in 0..12u8 {
+        let angle = f32::from(step) * std::f32::consts::TAU / 12.0;
+        write(vec2(angle.cos(), angle.sin()) * 1.7, Color32::WHITE);
+    }
+    write(vec2(0.0, 0.0), color);
 }
 
 /// A row of on/off buttons for the values 1 to 5.

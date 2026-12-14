@@ -30,7 +30,10 @@ fn main() -> anyhow::Result<()> {
                 .with_min_inner_size([960.0, 600.0]),
             ..Default::default()
         },
-        Box::new(|_| Ok(Box::new(app))),
+        Box::new(|creation| {
+            textures::install_fonts(&creation.egui_ctx);
+            Ok(Box::new(app))
+        }),
     )
     .map_err(|e| anyhow::anyhow!("can't open the window: {e}"))
 }

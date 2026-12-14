@@ -1,8 +1,27 @@
-//! The pictures in `assets/textures`, built into the program.
+//! The pictures in `assets/textures` and the font in `assets/fonts`, built into
+//! the program.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use eframe::egui;
+
+/// The rounded lettering used where the game uses its own.
+pub fn game_font() -> egui::FontFamily {
+    egui::FontFamily::Name("game".into())
+}
+
+/// Call once, before anything is drawn.
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let bytes = include_bytes!("../assets/fonts/MPLUSRounded1c-ExtraBold-latin.ttf");
+    let data = Arc::new(egui::FontData::from_static(bytes));
+    fonts.font_data.insert("rounded".into(), data);
+    // egui's own fonts follow, for letters this one doesn't have.
+    let mut family = vec!["rounded".to_owned()];
+    family.extend(fonts.families[&egui::FontFamily::Proportional].clone());
+    fonts.families.insert(game_font(), family);
+    ctx.set_fonts(fonts);
+}
 
 macro_rules! textures {
     ($($name:ident => $file:literal),* $(,)?) => {
@@ -30,6 +49,8 @@ textures! {
     NavImport => "nav_import.png",
     NavUmas => "nav_umas.png",
     NavCards => "nav_cards.png",
+    StarFull => "star_full.png",
+    StarEmpty => "star_empty.png",
 }
 
 #[derive(Default)]
