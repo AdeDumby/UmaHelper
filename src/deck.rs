@@ -296,40 +296,58 @@ pub enum Refused {
     SameUma(u32),
 }
 
-/// One boost over a whole deck.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Total {
-    Sum(i32),
-    /// Boosts that only mean something card by card.
-    Each(Vec<i32>),
+/// What a deck's boosts come to, each with whether it's a percentage.
+#[derive(Debug, Default)]
+pub struct Totals {
+    /// Boosts that count whatever is trained, added up over the deck.
+    pub deck: BTreeMap<String, (i32, bool)>,
+    /// Boosts that only work for their own card, or on a training the card
+    /// is at: each card's value, in the deck's order.
+    pub cards: BTreeMap<String, (Vec<Option<i32>>, bool)>,
+}
+
+/// Whether a boost counts for the whole run wherever its card is: the race and
+/// fan bonuses, and the stats the trainee starts with.
+fn counts_for_the_deck(name: &str) -> bool {
+    matches!(
+        name,
+        "Race Bonus"
+            | "Fan Bonus"
+            | "Initial Speed"
+            | "Initial Stamina"
+            | "Initial Power"
+            | "Initial Guts"
+            | "Initial Wit"
+    )
 }
 
 /// Every boost the deck's cards have, at the levels they are used at.
-pub fn totals(cards: &Cards, deck: &[u32]) -> BTreeMap<String, (Total, bool)> {
-    let mut totals = BTreeMap::new();
+pub fn totals(cards: &Cards, deck: &[u32]) -> Totals {
     let chosen: Vec<&Card> = deck
         .iter()
         .filter_map(|&id| cards.all.iter().find(|c| c.id == id))
         .collect();
+    let mut totals = Totals::default();
     for name in card_list::boost_names(&cards.all) {
-        let values: Vec<(i32, bool)> = chosen
+        let values: Vec<Option<(i32, bool)>> = chosen
             .iter()
-            .filter_map(|card| {
+            .map(|card| {
                 let level = card_list::level(card, cards.owned.get(&card.id));
                 card_list::boost(card, name, level)
             })
             .collect();
-        let Some(&(_, percent)) = values.first() else {
+        let Some(&(_, percent)) = values.iter().flatten().next() else {
             continue;
         };
-        let values = values.into_iter().map(|v| v.0);
-        // These two work on one card's own training, not the deck's.
-        let total = if matches!(name, "Friendship Bonus" | "Specialty Priority") {
-            Total::Each(values.collect())
+        let values = values.into_iter().map(|v| v.map(|v| v.0));
+        if counts_for_the_deck(name) {
+            let sum = values.flatten().sum();
+            totals.deck.insert(name.to_owned(), (sum, percent));
         } else {
-            Total::Sum(values.sum())
-        };
-        totals.insert(name.to_owned(), (total, percent));
+            totals
+                .cards
+                .insert(name.to_owned(), (values.collect(), percent));
+        }
     }
     totals
 }

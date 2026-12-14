@@ -13,7 +13,7 @@ use crate::{
     card_list, card_tile,
     cards::{self, Card, Cards, Kind, Owned},
     cards_page::{BAR_SPACE, GAP, MIN_TILE, amount, columns, icon_toggle, load},
-    deck::{self, Build, Deck, RACE_BONUS_TARGET, Refused, Suits, Total},
+    deck::{self, Build, Deck, RACE_BONUS_TARGET, Refused, Suits},
     scroll::LeftScroll,
     skills,
     textures::{Texture, Textures, game_font},
@@ -403,10 +403,79 @@ impl DeckPage {
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
                     .show(ui, |ui| match self.tab {
-                        Tab::Totals => totals(ui, cards, &self.deck.cards),
+                        Tab::Totals => self.totals(ui, cards),
                         Tab::Skills => deck_skills(ui, cards, &self.deck),
                     });
             });
+    }
+
+    fn totals(&mut self, ui: &mut egui::Ui, cards: &Cards) {
+        let deck = &self.deck.cards;
+        if deck.is_empty() {
+            ui.label("Click cards in the list to add them.");
+            return;
+        }
+        let mut kinds: BTreeMap<Kind, usize> = BTreeMap::new();
+        for card in cards.all.iter().filter(|c| deck.contains(&c.id)) {
+            *kinds.entry(card.kind).or_default() += 1;
+        }
+        let kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k:?}")).collect();
+        ui.label(kinds.join(", "));
+
+        let totals = deck::totals(cards, deck);
+        let race = totals.deck.get("Race Bonus").map_or(0, |t| t.0);
+        let color = if race >= RACE_BONUS_TARGET {
+            Color32::from_rgb(120, 200, 80)
+        } else {
+            ui.visuals().warn_fg_color
+        };
+        let text = format!("Race Bonus {race}%, of {RACE_BONUS_TARGET}% suggested");
+        ui.colored_label(color, text);
+        egui::Grid::new("deck_totals").striped(true).show(ui, |ui| {
+            for (name, (value, percent)) in &totals.deck {
+                if name != "Race Bonus" {
+                    ui.label(name);
+                    ui.label(amount(*value, *percent));
+                    ui.end_row();
+                }
+            }
+        });
+
+        ui.add_space(8.0);
+        ui.strong("Card by card");
+        ui.weak("These work only for their own card, or where it trains.");
+        egui::Grid::new("card_boosts")
+            .striped(true)
+            .spacing(vec2(4.0, 3.0))
+            .min_col_width(30.0)
+            .show(ui, |ui| {
+                // Each column is headed by its card.
+                ui.label("");
+                for id in deck {
+                    let size = vec2(30.0, 40.0);
+                    match self.textures.get(id) {
+                        Some(texture) => {
+                            ui.add(egui::Image::new(texture).fit_to_exact_size(size));
+                        }
+                        None => {
+                            ui.allocate_space(size);
+                        }
+                    }
+                }
+                ui.end_row();
+                for (name, (values, percent)) in &totals.cards {
+                    let label = egui::RichText::new(name).size(11.5);
+                    ui.add_sized([112.0, 14.0], egui::Label::new(label).truncate())
+                        .on_hover_text(name);
+                    for value in values {
+                        let text = value.map_or_else(String::new, |v| amount(v, *percent));
+                        ui.label(egui::RichText::new(text).size(11.5));
+                    }
+                    ui.end_row();
+                }
+            });
+        ui.add_space(8.0);
+        ui.weak("Conditional unique effects aren't counted.");
     }
 
     fn slots(&mut self, ui: &mut egui::Ui, cards: &Cards, textures: &mut Textures) {
@@ -468,51 +537,6 @@ fn pill(ui: &egui::Ui, tile: Rect, above: f32, text: &str) {
     let place = Rect::from_center_size(centre, text.size() + vec2(10.0, 2.0));
     painter.rect_filled(place, 6.0, Color32::from_black_alpha(200));
     painter.galley(place.min + vec2(5.0, 1.0), text, Color32::WHITE);
-}
-
-fn totals(ui: &mut egui::Ui, cards: &Cards, deck: &[u32]) {
-    if deck.is_empty() {
-        ui.label("Click cards in the list to add them.");
-        return;
-    }
-    let mut kinds: BTreeMap<Kind, usize> = BTreeMap::new();
-    for card in cards.all.iter().filter(|c| deck.contains(&c.id)) {
-        *kinds.entry(card.kind).or_default() += 1;
-    }
-    let kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k:?}")).collect();
-    ui.label(kinds.join(", "));
-
-    let totals = deck::totals(cards, deck);
-    let race = match totals.get("Race Bonus") {
-        Some((Total::Sum(value), _)) => *value,
-        _ => 0,
-    };
-    let color = if race >= RACE_BONUS_TARGET {
-        Color32::from_rgb(120, 200, 80)
-    } else {
-        ui.visuals().warn_fg_color
-    };
-    let text = format!("Race Bonus {race}%, of {RACE_BONUS_TARGET}% suggested");
-    ui.colored_label(color, text);
-    ui.add_space(4.0);
-    egui::Grid::new("deck_totals").striped(true).show(ui, |ui| {
-        for (name, (total, percent)) in &totals {
-            if name == "Race Bonus" {
-                continue;
-            }
-            ui.label(name);
-            match total {
-                Total::Sum(value) => ui.label(amount(*value, *percent)),
-                Total::Each(values) => {
-                    let each: Vec<String> = values.iter().map(|&v| amount(v, *percent)).collect();
-                    ui.label(each.join(" / "))
-                }
-            };
-            ui.end_row();
-        }
-    });
-    ui.add_space(8.0);
-    ui.weak("Conditional unique effects aren't counted.");
 }
 
 /// Every skill the deck can give that works in this race.
