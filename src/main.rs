@@ -14,6 +14,7 @@ mod deck_page;
 mod download;
 mod events;
 mod filter;
+mod race;
 mod reader;
 mod scroll;
 mod settings;

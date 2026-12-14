@@ -31,7 +31,9 @@ Then drop or paste a screenshot.
   those can evolve into and what that takes. Hover a skill's name to read what it does.
 - **Deck** ranks your cards for one race: pick an Uma and a track, distance and style, and skills the
   game would never activate there are left out, as are those asking for a place in the field the style
-  seldom holds. Every skill is labelled with what it is limited to. Click six cards to see their boosts together (Race
+  seldom holds. Every skill is labelled with what it is limited to. Picking a **Race** (so far
+  CM23 Pisces Cup 2) also checks each skill against its season, weather, ground, direction, corners
+  and slopes. Click six cards to see their boosts together (Race
   Bonus against the suggested 34%) and the skills they can give. One card you do not own can be added
   as borrowed, at full limit break. As in the game, no Uma can appear twice (group cards count everyone on them), and none of the
   trainee herself. Up to ten decks can be saved for each Uma, in the **Saved** tab.

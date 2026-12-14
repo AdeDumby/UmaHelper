@@ -16,6 +16,7 @@ use crate::{
     deck::{
         self, Build, Deck, Library, RACE_BONUS_TARGET, Refused, SAVED_PER_UMA, SavedDeck, Suits,
     },
+    race,
     scroll::LeftScroll,
     skills,
     textures::{Texture, Textures, game_font},
@@ -145,7 +146,7 @@ impl DeckPage {
         if let Some(trainee) = self.deck.trainee.and_then(|id| umas.get(id)) {
             self.deck.leave_out(cards, trainee.character());
         }
-        self.panel(ui, cards, textures);
+        self.panel(ui, cards, umas, textures);
         ui.heading("Deck builder");
         self.race(ui, umas);
         self.filters(ui, cards);
@@ -209,13 +210,41 @@ impl DeckPage {
         {
             let best =
                 |grades: &[u8]| (0..grades.len()).max_by_key(|&i| (grades[i], grades.len() - i));
+            let event = self.deck.build.event;
+            let race = event.and_then(race::find);
             self.deck.build = Build {
-                track: best(&aptitudes.track),
-                distance: best(&aptitudes.distance),
+                track: race.map(|r| r.track).or_else(|| best(&aptitudes.track)),
+                distance: race
+                    .map(|r| r.distance)
+                    .or_else(|| best(&aptitudes.distance)),
                 style: best(&aptitudes.style),
+                event,
             };
         }
+        ui.horizontal(|ui| {
+            ui.label("Race");
+            let build = &mut self.deck.build;
+            let before = build.event;
+            let chosen = before.and_then(race::find);
+            egui::ComboBox::from_id_salt("deck_event")
+                .width(220.0)
+                .selected_text(chosen.map_or("Any", |r| r.name))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut build.event, None, "Any");
+                    for race in race::RACES {
+                        ui.selectable_value(&mut build.event, Some(race.id), race.name);
+                    }
+                });
+            if let Some(race) = build.event.and_then(race::find) {
+                if build.event != before {
+                    build.track = Some(race.track);
+                    build.distance = Some(race.distance);
+                }
+                ui.weak(race.details);
+            }
+        });
         let build = &mut self.deck.build;
+        let settled = build.event.is_some();
         let chosen = [&mut build.track, &mut build.distance, &mut build.style];
         ui.horizontal(|ui| {
             for (n, ((group, names), chosen)) in GROUPS.into_iter().zip(chosen).enumerate() {
@@ -224,15 +253,18 @@ impl DeckPage {
                     None => names[i].to_owned(),
                 };
                 ui.label(group);
-                egui::ComboBox::from_id_salt(("deck_race", n))
-                    .width(105.0)
-                    .selected_text(chosen.map_or_else(|| "Any".to_owned(), label))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(chosen, None, "Any");
-                        for i in 0..names.len() {
-                            ui.selectable_value(chosen, Some(i), label(i));
-                        }
-                    });
+                // A particular race settles its track and distance.
+                ui.add_enabled_ui(n == 2 || !settled, |ui| {
+                    egui::ComboBox::from_id_salt(("deck_race", n))
+                        .width(105.0)
+                        .selected_text(chosen.map_or_else(|| "Any".to_owned(), label))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(chosen, None, "Any");
+                            for i in 0..names.len() {
+                                ui.selectable_value(chosen, Some(i), label(i));
+                            }
+                        });
+                });
                 ui.add_space(6.0);
             }
         });
@@ -275,7 +307,7 @@ impl DeckPage {
             ui.label("Add your cards first, from a screenshot or the Cards page.");
             return;
         }
-        if cards.skills.values().any(|s| s.rarely.is_none()) {
+        if cards.skills.values().any(|s| s.when.is_none()) {
             let text = "Import from the game (in Settings) first, to filter skills by race.";
             ui.colored_label(ui.visuals().warn_fg_color, text);
             return;
@@ -414,7 +446,13 @@ impl DeckPage {
     }
 
     /// The right column: the six places, then what they add up to.
-    fn panel(&mut self, ui: &mut egui::Ui, cards: &Cards, textures: &mut Textures) {
+    fn panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        cards: &Cards,
+        umas: &Trainees,
+        textures: &mut Textures,
+    ) {
         egui::Panel::right("deck_panel")
             .exact_size(360.0)
             .resizable(false)
@@ -441,7 +479,7 @@ impl DeckPage {
                     .auto_shrink(false)
                     .show(ui, |ui| match self.tab {
                         Tab::Totals => self.totals(ui, cards),
-                        Tab::Skills => deck_skills(ui, cards, &self.deck),
+                        Tab::Skills => deck_skills(ui, cards, umas, &self.deck),
                         Tab::Saved => self.saved(ui, cards),
                     });
             });
@@ -673,12 +711,21 @@ fn pill(ui: &egui::Ui, tile: Rect, above: f32, text: &str) {
     painter.galley(place.min + vec2(5.0, 1.0), text, Color32::WHITE);
 }
 
-/// Every skill the deck can give that works in this race.
-fn deck_skills(ui: &mut egui::Ui, cards: &Cards, deck: &Deck) {
-    let mut found: BTreeMap<u32, (Suits, usize)> = BTreeMap::new();
+/// The deck's skills and the Uma's own, sorted by what they are worth in this
+/// race.
+fn deck_skills(ui: &mut egui::Ui, cards: &Cards, umas: &Trainees, deck: &Deck) {
+    // With how many cards offer each.
+    let mut found: BTreeMap<u32, usize> = BTreeMap::new();
     for card in cards.all.iter().filter(|c| deck.cards.contains(&c.id)) {
-        for (id, suits) in deck::card_skills(cards, card, deck.build) {
-            found.entry(id).or_insert((suits, 0)).1 += 1;
+        for (id, _) in deck::card_skills(cards, card, Build::default()) {
+            *found.entry(id).or_default() += 1;
+        }
+    }
+    if let Some(trainee) = deck.trainee.and_then(|id| umas.get(id)) {
+        let own = &trainee.skills;
+        let learned = own.awakening.iter().map(|&(_, id)| id);
+        for id in own.unique.iter().chain(&own.innate).copied().chain(learned) {
+            found.entry(id).or_default();
         }
     }
     if found.is_empty() {
@@ -686,25 +733,33 @@ fn deck_skills(ui: &mut egui::Ui, cards: &Cards, deck: &Deck) {
         return;
     }
     let rarity = |id| cards.skills.get(&id).map_or(1, |s| s.rarity);
+    let mut list: Vec<(u32, usize, Suits)> = found
+        .into_iter()
+        .map(|(id, count)| (id, count, deck::suits(&cards.skills, id, deck.build)))
+        .collect();
+    // Gold first, then those more cards offer.
+    list.sort_by_key(|&(id, count, _)| std::cmp::Reverse((rarity(id), count)));
+    let useful = list.iter().filter(|s| s.2 != Suits::No).count();
+    ui.label(format!("{useful} of {} can activate here.", list.len()));
+    ui.add_space(4.0);
     for (heading, wanted) in [
         ("Made for this race", Suits::Tailored),
         ("Also work", Suits::Yes),
+        ("No use here", Suits::No),
     ] {
-        let mut list: Vec<(u32, usize)> = found
-            .iter()
-            .filter(|(_, f)| f.0 == wanted)
-            .map(|(&id, f)| (id, f.1))
-            .collect();
-        // Gold first, then those more cards offer.
-        list.sort_by_key(|&(id, count)| std::cmp::Reverse((rarity(id), count)));
-        if list.is_empty() {
+        let part: Vec<_> = list.iter().filter(|s| s.2 == wanted).collect();
+        if part.is_empty() {
             continue;
         }
-        ui.strong(format!("{heading} ({})", list.len()));
+        ui.strong(format!("{heading} ({})", part.len()));
         ui.separator();
-        for (id, count) in list {
-            let tag = (count > 1).then(|| format!("{count} cards"));
-            skills::show(ui, &cards.skills, id, tag.as_deref(), false);
+        for &&(id, count, _) in &part {
+            let tag = match count {
+                0 => Some("her own".to_owned()),
+                1 => None,
+                n => Some(format!("{n} cards")),
+            };
+            skills::show(ui, &cards.skills, id, tag.as_deref(), wanted == Suits::No);
         }
         ui.add_space(8.0);
     }

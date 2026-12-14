@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     card_list,
     cards::{Card, Cards},
+    race,
     skills::{Skill, Skills},
     trainees::GROUPS,
 };
@@ -27,6 +28,9 @@ pub struct Build {
     pub track: Option<usize>,
     pub distance: Option<usize>,
     pub style: Option<usize>,
+    /// A particular race, by its id in `race::RACES`.
+    #[serde(default)]
+    pub event: Option<u16>,
 }
 
 fn bit(track: usize, distance: usize, style: usize) -> u32 {
@@ -180,6 +184,15 @@ pub fn suits(skills: &Skills, id: u32, build: Build) -> Suits {
     };
     if fits & !skill.rarely.unwrap_or(0) & build.mask() == 0 {
         return Suits::No;
+    }
+    let race = build.event.and_then(race::find);
+    if let (Some(race), Some(ways)) = (race, &skill.when) {
+        if !race.can_activate(ways, build.style) {
+            return Suits::No;
+        }
+        if race.asks_for_this(ways, build.style) {
+            return Suits::Tailored;
+        }
     }
     // Limited in one respect: some value of it never fits.
     let limited = |of: fn(Build, usize) -> Build, count| {
@@ -415,6 +428,7 @@ mod tests {
             track: None,
             distance: Some(distance),
             style: Some(style),
+            event: None,
         }
     }
 
@@ -430,6 +444,7 @@ mod tests {
             rarity: 1,
             fits: Some(fits),
             rarely: Some(rarely),
+            when: Some(ways),
         };
         Skills::from([(1, skill)])
     }

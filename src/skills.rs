@@ -23,6 +23,10 @@ pub struct Skill {
     /// Those of them where the running style makes it unlikely to activate.
     #[serde(default)]
     pub rarely: Option<u32>,
+    /// Each way of activating, as a precondition and a condition. `None` in
+    /// lists imported before this was kept.
+    #[serde(default)]
+    pub when: Option<Vec<(String, String)>>,
 }
 
 pub type Skills = BTreeMap<u32, Skill>;
@@ -40,10 +44,12 @@ pub fn read(db: &Connection) -> Result<Skills> {
         let text = |n| r.get::<_, String>(n);
         let first = (text(4)?, text(5)?);
         let second = (text(6)?, text(7)?);
-        let (fits, rarely) = deck::fits(&[first, second]);
+        let ways = vec![first, second];
+        let (fits, rarely) = deck::fits(&ways);
         let skill = Skill {
             fits: Some(fits),
             rarely: Some(rarely),
+            when: Some(ways),
             rarity: r.get(1)?,
             name: r.get(2)?,
             description: r.get(3)?,

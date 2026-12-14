@@ -170,6 +170,7 @@ mod tests {
         let skill = Skill {
             fits: None,
             rarely: None,
+            when: None,
             name: "In Body and Mind".into(),
             description: String::new(),
             rarity: 2,
