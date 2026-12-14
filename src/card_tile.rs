@@ -4,8 +4,8 @@
 //! drawn here. The limit break diamonds are in `assets/textures`.
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Mesh, Painter, Rect, Response, Sense, Shape, Stroke, StrokeKind,
-    Ui, pos2, vec2,
+    self, Align2, Color32, CornerRadius, FontId, Mesh, Painter, Rect, Response, Sense, Shape,
+    Stroke, StrokeKind, Ui, pos2, vec2,
 };
 
 use crate::cards::{Card, Kind, Owned};
@@ -17,6 +17,12 @@ const FRAME: f32 = 4.0;
 const PICTURE: [f32; 2] = [360.0, 480.0];
 const BODY_MIN: [f32; 2] = [10.0, 5.0];
 const BODY_MAX: [f32; 2] = [351.0, 467.0];
+
+/// The picture inside the card's frame, as parts of the card's width: how far
+/// in from each side and from the bottom, and how round its corners are.
+const INSET: f32 = 9.0 / 341.0;
+const INSET_BOTTOM: f32 = 11.0 / 341.0;
+const ROUND: f32 = 0.08;
 
 /// Height of a tile for each unit of width, as for the cards.
 pub const ASPECT: f32 = (BODY_MAX[1] - BODY_MIN[1]) / (BODY_MAX[0] - BODY_MIN[0]);
@@ -36,7 +42,6 @@ pub fn show(
     card: &Card,
     owned: Option<Owned>,
     pictures: &Pictures,
-    selected: bool,
 ) -> Response {
     let size = vec2(width, width * ASPECT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -117,11 +122,7 @@ pub fn show(
     }
 
     if let Some(owned) = owned {
-        bottom_band(&painter, inner, owned, pictures);
-    }
-    if selected {
-        let outline = Stroke::new(3.0, Color32::from_rgb(120, 220, 60));
-        painter.rect_stroke(rect, width * 0.09, outline, StrokeKind::Outside);
+        bottom_band(&painter, rect, owned, pictures);
     }
     response
 }
@@ -191,11 +192,24 @@ fn frame(painter: &Painter, rect: Rect, rarity: u8) {
 }
 
 /// Four diamonds for the limit break, then the level.
-fn bottom_band(painter: &Painter, inner: Rect, owned: Owned, pictures: &Pictures) {
-    let width = inner.width();
-    let height = width * 0.14;
+fn bottom_band(painter: &Painter, card: Rect, owned: Owned, pictures: &Pictures) {
+    let width = card.width();
+    let inner = Rect::from_min_max(
+        pos2(card.left() + width * INSET, card.top()),
+        pos2(
+            card.right() - width * INSET,
+            card.bottom() - width * INSET_BOTTOM,
+        ),
+    );
+    let height = width * 0.17;
     let band = Rect::from_min_max(pos2(inner.left(), inner.bottom() - height), inner.max);
-    painter.rect_filled(band, 0.0, Color32::from_white_alpha(215));
+    let corner = (width * ROUND).round() as u8;
+    let corners = CornerRadius {
+        sw: corner,
+        se: corner,
+        ..CornerRadius::ZERO
+    };
+    painter.rect_filled(band, corners, Color32::from_white_alpha(185));
     let step = width * 0.118;
     // The diamond pictures are 60 by 76.
     let size = vec2(step, step * 76.0 / 60.0);

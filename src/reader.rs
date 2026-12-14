@@ -69,7 +69,7 @@ pub fn read_uma_list(shot: &RgbaImage) -> Vec<Tile> {
 }
 
 /// Removes black bars and scales the game to the reference height.
-fn normalise(shot: &RgbaImage) -> Option<RgbImage> {
+pub fn normalise(shot: &RgbaImage) -> Option<RgbImage> {
     let lit = |x: u32, y: u32| shot.get_pixel(x, y).0[..3].iter().any(|&c| c > 40);
     let row = |y: &u32| (0..shot.width()).step_by(7).any(|x| lit(x, *y));
     let column = |x: &u32| (0..shot.height()).step_by(7).any(|y| lit(*x, y));

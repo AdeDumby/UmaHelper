@@ -2,7 +2,7 @@
 
 use std::{cmp::Ordering, collections::BTreeSet};
 
-use crate::trainees::Uma;
+use crate::trainees::{Aptitudes, Uma};
 
 #[derive(Default)]
 pub struct Filter {
@@ -19,6 +19,41 @@ impl Filter {
 
     pub fn is_active(&self) -> bool {
         !self.stars.is_empty() || !self.potential.is_empty()
+    }
+}
+
+/// Which aptitudes are being looked for, and how good they have to be.
+pub struct Aptitude {
+    /// Chosen places in each group of `trainees::GROUPS`.
+    pub chosen: [BTreeSet<usize>; 3],
+    pub at_least: u8,
+}
+
+impl Default for Aptitude {
+    fn default() -> Self {
+        Self {
+            chosen: Default::default(),
+            at_least: 7, // A
+        }
+    }
+}
+
+impl Aptitude {
+    /// Any one of the choices in a group will do, and every group with a choice
+    /// has to be satisfied.
+    pub fn matches(&self, aptitudes: Option<&Aptitudes>) -> bool {
+        if !self.is_active() {
+            return true;
+        }
+        aptitudes.is_some_and(|a| {
+            self.chosen.iter().zip(a.groups()).all(|(chosen, grades)| {
+                chosen.is_empty() || chosen.iter().any(|&i| grades[i] >= self.at_least)
+            })
+        })
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.chosen.iter().any(|c| !c.is_empty())
     }
 }
 
@@ -92,6 +127,25 @@ mod tests {
         assert!(filter.matches(&uma(3, Some(5))));
         assert!(!filter.matches(&uma(3, Some(4))));
         assert!(!filter.matches(&uma(3, None)));
+    }
+
+    #[test]
+    fn aptitudes_must_reach_the_grade_in_every_chosen_group() {
+        let hers = Aptitudes {
+            track: [7, 1],
+            distance: [2, 5, 7, 7],
+            style: [1, 7, 7, 5],
+        };
+        let mut wanted = Aptitude::default();
+        assert!(wanted.matches(None));
+
+        wanted.chosen[1].extend([1, 2]); // Mile or Medium
+        assert!(wanted.matches(Some(&hers)));
+        assert!(!wanted.matches(None));
+        wanted.chosen[0].insert(1); // and Dirt
+        assert!(!wanted.matches(Some(&hers)));
+        wanted.at_least = 1;
+        assert!(wanted.matches(Some(&hers)));
     }
 
     #[test]

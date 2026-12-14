@@ -32,8 +32,38 @@ pub struct Trainee {
     pub id: u32,
     pub name: String,
     pub title: String,
+    /// Missing in lists imported before aptitudes were kept.
+    #[serde(default)]
+    pub aptitudes: Option<Aptitudes>,
     /// When she first appears in a scouting banner, in seconds since 1970.
     pub released: i64,
+}
+
+/// Grades from 1 (G) to 8 (S), in the order of `TRACKS`, `DISTANCES`, `STYLES`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Aptitudes {
+    pub track: [u8; 2],
+    pub distance: [u8; 4],
+    pub style: [u8; 4],
+}
+
+impl Aptitudes {
+    /// The three groups, in the same order as `GROUPS`.
+    pub fn groups(&self) -> [&[u8]; 3] {
+        [&self.track, &self.distance, &self.style]
+    }
+}
+
+pub const GROUPS: [(&str, &[&str]); 3] = [
+    ("Track", &["Turf", "Dirt"]),
+    ("Distance", &["Sprint", "Mile", "Medium", "Long"]),
+    ("Style", &["Front", "Pace", "Late", "End"]),
+];
+
+pub fn grade(value: u8) -> char {
+    let letters = ['G', 'F', 'E', 'D', 'C', 'B', 'A', 'S'];
+    let index = usize::from(value).checked_sub(1);
+    index.and_then(|i| letters.get(i).copied()).unwrap_or('?')
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +128,7 @@ impl Trainees {
                 Some((t.id, face(&portrait)))
             })
             .collect();
-        Matcher { faces }
+        Matcher::new(faces, SURE)
     }
 }
 
@@ -119,19 +149,25 @@ fn face(portrait: &RgbaImage) -> GrayImage {
 }
 
 pub struct Matcher {
-    faces: Vec<(u32, GrayImage)>,
+    known: Vec<(u32, GrayImage)>,
+    /// How alike is alike enough.
+    sure: f32,
 }
 
 impl Matcher {
-    pub fn is_empty(&self) -> bool {
-        self.faces.is_empty()
+    pub fn new(known: Vec<(u32, GrayImage)>, sure: f32) -> Self {
+        Self { known, sure }
     }
 
-    /// The trainee whose face is found in this part of a tile, which is a few
-    /// pixels larger than a face so that it can be slid into place.
+    pub fn is_empty(&self) -> bool {
+        self.known.is_empty()
+    }
+
+    /// Whose picture is found in this part of a tile, which is a few pixels
+    /// larger than the known part so that it can be slid into place.
     pub fn find(&self, window: &GrayImage) -> Option<u32> {
-        let mut best = (SURE, None);
-        for (id, face) in &self.faces {
+        let mut best = (self.sure, None);
+        for (id, face) in &self.known {
             for y in 0..=window.height().saturating_sub(face.height()) {
                 for x in 0..=window.width().saturating_sub(face.width()) {
                     let part = imageops::crop_imm(window, x, y, face.width(), face.height());
@@ -152,9 +188,16 @@ fn read_database(path: &Path) -> Result<Vec<Trainee>> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     // Category 6 names characters, 5 titles outfits. Ids of 9000000 and up
     // are not for players. Without a banner she isn't out yet.
+    // Aptitudes are the same at every star count, so any of her rows will do.
     let mut query = db.prepare(
-        "select c.id, n.text, t.text, coalesce(min(g.start_date), 9223372036854775807)
+        "select c.id, n.text, t.text, coalesce(min(g.start_date), 9223372036854775807),
+             r.proper_ground_turf, r.proper_ground_dirt,
+             r.proper_distance_short, r.proper_distance_mile,
+             r.proper_distance_middle, r.proper_distance_long,
+             r.proper_running_style_nige, r.proper_running_style_senko,
+             r.proper_running_style_sashi, r.proper_running_style_oikomi
          from card_data c
+         join card_rarity_data r on r.card_id = c.id
          join text_data n on n.category = 6 and n.\"index\" = c.chara_id
          join text_data t on t.category = 5 and t.\"index\" = c.id
          left join gacha_available a on a.card_id = c.id
@@ -168,6 +211,11 @@ fn read_database(path: &Path) -> Result<Vec<Trainee>> {
             name: r.get(1)?,
             title: r.get(2)?,
             released: r.get(3)?,
+            aptitudes: Some(Aptitudes {
+                track: [r.get(4)?, r.get(5)?],
+                distance: [r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?],
+                style: [r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?],
+            }),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -186,9 +234,8 @@ mod tests {
 
     #[test]
     fn finds_the_right_face_a_few_pixels_off() {
-        let matcher = Matcher {
-            faces: vec![(1, face(&portrait(7))), (2, face(&portrait(31)))],
-        };
+        let known = vec![(1, face(&portrait(7))), (2, face(&portrait(31)))];
+        let matcher = Matcher::new(known, SURE);
         let gray: GrayImage = portrait(31).convert();
         let (x, y, width, height) = FACE;
         let around = imageops::crop_imm(&gray, x - 2, y - 6, width + 8, height + 8).to_image();
@@ -207,5 +254,12 @@ mod tests {
         let first = &all[0];
         assert_eq!((first.id, first.name.as_str()), (100101, "Special Week"));
         assert!(out > 100);
+        // Special Week: turf A, dirt G; F C A A; G A A C.
+        let expected = Aptitudes {
+            track: [7, 1],
+            distance: [2, 5, 7, 7],
+            style: [1, 7, 7, 5],
+        };
+        assert_eq!(first.aptitudes, Some(expected));
     }
 }

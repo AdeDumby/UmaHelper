@@ -1,6 +1,7 @@
 //! Every support card in the game, read from its `master.mdb`, and which of
 //! them the player owns. The database file is only ever read.
 
+use crate::{card_reader, trainees::Matcher};
 use std::{
     collections::BTreeMap,
     fs,
@@ -327,6 +328,19 @@ impl Cards {
     /// The picture with the game's frame around it.
     pub fn picture(&self, id: u32) -> PathBuf {
         self.dir.join("pictures").join(format!("{id}-card.png"))
+    }
+
+    /// Pictures to compare with, from those downloaded so far.
+    pub fn matcher(&self) -> Matcher {
+        let known = self
+            .released()
+            .filter_map(|c| {
+                let picture = image::open(self.picture(c.id)).ok()?.into_rgba8();
+                Some((c.id, card_reader::art_of(&picture)))
+            })
+            .collect();
+        // On real screenshots right answers score above 0.8, wrong below 0.55.
+        Matcher::new(known, 0.65)
     }
 
     pub fn art_dir(&self) -> PathBuf {

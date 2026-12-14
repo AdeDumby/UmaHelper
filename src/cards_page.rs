@@ -123,7 +123,6 @@ impl CardsPage {
     ) {
         let picture = self.thumbnail(ui.ctx(), cards, card.id);
         let owned = cards.owned.get(&card.id).copied();
-        let selected = self.selected == Some(card.id);
         let mut icon = |icon| self.art.get(ui.ctx(), cards.art_dir(), icon);
         let art = card_tile::Pictures {
             card: picture.as_ref(),
@@ -132,7 +131,7 @@ impl CardsPage {
             diamond_full: textures.get(ui.ctx(), Texture::LimitBreakFull),
             diamond_empty: textures.get(ui.ctx(), Texture::LimitBreakEmpty),
         };
-        let response = card_tile::show(ui, width, card, owned, &art, selected);
+        let response = card_tile::show(ui, width, card, owned, &art);
         if response.clicked() {
             self.selected = Some(card.id);
         }

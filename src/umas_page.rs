@@ -8,10 +8,10 @@ use eframe::egui::{
 
 use crate::{
     download::Downloads,
-    filter::{Filter, Sort},
+    filter::{Aptitude, Filter, Sort},
     scroll::LeftScroll,
     textures::{Texture, Textures, game_font},
-    trainees::{Trainee, Trainees, Uma},
+    trainees::{Aptitudes, GROUPS, Trainee, Trainees, Uma, grade},
 };
 
 const TILE: f32 = 112.0;
@@ -26,6 +26,7 @@ const BAR_SPACE: f32 = 24.0;
 pub struct UmasPage {
     search: String,
     filter: Filter,
+    aptitude: Aptitude,
     owned_only: bool,
     sort: Sort,
     ascending: bool,
@@ -75,16 +76,21 @@ impl UmasPage {
             ui.separator();
             choices(ui, "Potential", &mut self.filter.potential);
         });
+        aptitude_choices(ui, &mut self.aptitude);
+        if self.aptitude.is_active() && umas.released().any(|t| t.aptitudes.is_none()) {
+            ui.label("Import from the game again to get everyone's aptitudes.");
+        }
         ui.separator();
 
         let search = self.search.to_lowercase();
-        let filter = &self.filter;
+        let (filter, aptitude) = (&self.filter, &self.aptitude);
         let mut listed: Vec<Trainee> = umas
             .released()
             .filter(|t| {
                 let mine = umas.mine.get(&t.id).filter(|u| u.owned);
                 let wanted = self.owned_only || filter.is_active();
                 (!wanted || mine.is_some_and(|u| filter.matches(u)))
+                    && aptitude.matches(t.aptitudes.as_ref())
                     && format!("{} {}", t.name, t.title)
                         .to_lowercase()
                         .contains(&search)
@@ -194,6 +200,10 @@ impl UmasPage {
                     ui.label(&trainee.title);
                 });
                 ui.separator();
+                if let Some(aptitudes) = &trainee.aptitudes {
+                    aptitude_table(ui, aptitudes);
+                    ui.separator();
+                }
 
                 let before = umas.mine.get(&trainee.id).copied();
                 let mut uma = before.unwrap_or(Uma {
@@ -247,6 +257,41 @@ impl UmasPage {
             entry.insert(ctx.load_texture("uma", pixels, egui::TextureOptions::LINEAR));
         }
         self.textures.get(&id).cloned()
+    }
+}
+
+fn aptitude_choices(ui: &mut egui::Ui, wanted: &mut Aptitude) {
+    ui.horizontal_wrapped(|ui| {
+        for ((label, names), chosen) in GROUPS.iter().zip(&mut wanted.chosen) {
+            ui.label(*label);
+            for (i, name) in names.iter().enumerate() {
+                let on = chosen.contains(&i);
+                if ui.selectable_label(on, *name).clicked() && !chosen.remove(&i) {
+                    chosen.insert(i);
+                }
+            }
+            ui.separator();
+        }
+        egui::ComboBox::from_id_salt("at_least")
+            .width(60.0)
+            .selected_text(format!("{} or better", grade(wanted.at_least)))
+            .show_ui(ui, |ui| {
+                for value in (1..=8).rev() {
+                    let text = grade(value).to_string();
+                    ui.selectable_value(&mut wanted.at_least, value, text);
+                }
+            });
+    });
+}
+
+fn aptitude_table(ui: &mut egui::Ui, aptitudes: &Aptitudes) {
+    for ((label, names), grades) in GROUPS.iter().zip(aptitudes.groups()) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(*label);
+            for (name, &value) in names.iter().zip(grades) {
+                ui.label(format!("{name} {}", grade(value)));
+            }
+        });
     }
 }
 

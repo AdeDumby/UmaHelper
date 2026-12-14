@@ -8,7 +8,8 @@ use image::{RgbImage, RgbaImage};
 
 use crate::{
     art::Icon,
-    cards::{self, Cards},
+    card_reader,
+    cards::{self, Cards, Owned},
     cards_page::CardsPage,
     download::{Downloads, Wanted},
     reader,
@@ -37,10 +38,37 @@ struct Row {
     texture: egui::TextureHandle,
 }
 
+/// One card under review.
+struct CardRow {
+    id: Option<u32>,
+    limit_break: u8,
+    /// 0 if it couldn't be read.
+    level: u8,
+    sure: bool,
+    texture: egui::TextureHandle,
+}
+
+/// What was read off a screenshot.
+enum Rows {
+    None,
+    Umas(Vec<Row>),
+    Cards(Vec<CardRow>),
+}
+
+impl Rows {
+    fn kind(&self) -> Option<ScreenKind> {
+        match self {
+            Self::None => None,
+            Self::Umas(_) => Some(ScreenKind::UmaList),
+            Self::Cards(_) => Some(ScreenKind::CardList),
+        }
+    }
+}
+
 struct Pending {
     shot: RgbaImage,
     texture: egui::TextureHandle,
-    rows: Vec<Row>,
+    rows: Rows,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -131,29 +159,54 @@ impl App {
         let pixels = egui::ColorImage::from_rgba_unmultiplied(size, shot.as_raw());
         let texture = ctx.load_texture("pending", pixels, Default::default());
 
-        let mut tiles = reader::read_uma_list(&shot);
-        let matcher = data.umas.matcher();
-        if tiles.len() < MIN_TILES {
-            tiles.clear();
-            self.status = "Not read automatically. Choose what it shows.".into();
-        } else {
-            self.kind = ScreenKind::UmaList;
-            self.status = format!("Uma list: {} tiles read.", tiles.len());
+        let card_tiles = card_reader::read_card_list(&shot);
+        let rows = if card_tiles.len() >= MIN_TILES {
+            self.status = format!("Card list: {} cards read.", card_tiles.len());
+            let matcher = data.cards.matcher();
             if matcher.is_empty() {
                 self.status +=
-                    " To recognise who is who, import and download the pictures on My Umas first.";
+                    " To recognise them, import and download the pictures on My cards first.";
             }
+            Rows::Cards(
+                card_tiles
+                    .into_iter()
+                    .map(|tile| CardRow {
+                        id: matcher.find(&tile.art),
+                        limit_break: tile.limit_break,
+                        level: tile.level.unwrap_or(0),
+                        sure: tile.sure,
+                        texture: thumbnail(ctx, &tile.thumbnail),
+                    })
+                    .collect(),
+            )
+        } else {
+            let tiles = reader::read_uma_list(&shot);
+            if tiles.len() < MIN_TILES {
+                self.status = "Not read automatically. Choose what it shows.".into();
+                Rows::None
+            } else {
+                self.status = format!("Uma list: {} tiles read.", tiles.len());
+                let matcher = data.umas.matcher();
+                if matcher.is_empty() {
+                    self.status += " To recognise who is who, import and download the pictures on My Umas first.";
+                }
+                Rows::Umas(
+                    tiles
+                        .into_iter()
+                        .map(|tile| Row {
+                            id: matcher.find(&tile.face),
+                            stars: tile.stars,
+                            potential: tile.potential.unwrap_or(0),
+                            owned: tile.owned,
+                            texture: thumbnail(ctx, &tile.portrait),
+                        })
+                        .collect(),
+                )
+            }
+        };
+        if let Some(kind) = rows.kind() {
+            self.kind = kind;
         }
-        let rows = tiles
-            .into_iter()
-            .map(|tile| Row {
-                id: matcher.find(&tile.face),
-                stars: tile.stars,
-                potential: tile.potential.unwrap_or(0),
-                owned: tile.owned,
-                texture: thumbnail(ctx, &tile.portrait),
-            })
-            .collect();
         self.pending = Some(Pending {
             shot,
             texture,
@@ -215,50 +268,45 @@ impl App {
             discard = ui.button("Discard").clicked();
         });
 
-        let review = self.kind == ScreenKind::UmaList && !pending.rows.is_empty();
-        let umas = &data.umas;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            if !review {
+        let review = pending.rows.kind() == Some(self.kind);
+        let (umas, cards) = (&data.umas, &data.cards);
+        egui::ScrollArea::vertical().show(ui, |ui| match &mut pending.rows {
+            Rows::Umas(rows) if review => review_umas(ui, umas, rows),
+            Rows::Cards(rows) if review => review_cards(ui, cards, rows),
+            _ => {
                 ui.add(egui::Image::new(&pending.texture).shrink_to_fit());
-                return;
             }
-            egui::Grid::new("review").striped(true).show(ui, |ui| {
-                for title in ["", "Uma", "Stars", "Potential", "Owned", "Change"] {
-                    ui.strong(title);
-                }
-                ui.end_row();
-                for (n, row) in pending.rows.iter_mut().enumerate() {
-                    ui.image(&row.texture);
-                    choose_uma(ui, n, umas, &mut row.id);
-                    ui.add(egui::DragValue::new(&mut row.stars).range(1..=5));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut row.potential).range(0..=5));
-                        if row.potential == 0 {
-                            ui.colored_label(ui.visuals().warn_fg_color, "please check");
-                        }
-                    });
-                    ui.checkbox(&mut row.owned, "");
-                    ui.label(change(umas, row));
-                    ui.end_row();
-                }
-            });
         });
 
         if save {
             let mut skipped = 0;
-            for row in pending.rows.iter().filter(|_| review) {
-                match row.id {
-                    Some(id) => {
-                        data.umas.mine.insert(id, reading(row));
+            let applied = match &pending.rows {
+                Rows::Umas(rows) if review => {
+                    for row in rows {
+                        match row.id {
+                            Some(id) => {
+                                data.umas.mine.insert(id, reading(row));
+                            }
+                            None => skipped += 1,
+                        }
                     }
-                    None => skipped += 1,
+                    data.umas.save_mine()
                 }
-            }
-            let saved = data
-                .umas
-                .save_mine()
-                .and_then(|()| data.store.add(self.kind, &pending.shot));
-            match saved {
+                Rows::Cards(rows) if review => {
+                    for row in rows {
+                        match row.id {
+                            Some(id) => {
+                                let entry = card_reading(&data.cards, id, row);
+                                data.cards.owned.insert(id, entry);
+                            }
+                            None => skipped += 1,
+                        }
+                    }
+                    data.cards.save_owned()
+                }
+                _ => Ok(()),
+            };
+            match applied.and_then(|()| data.store.add(self.kind, &pending.shot)) {
                 Ok(()) => {
                     self.status = "Saved.".into();
                     if skipped > 0 {
@@ -301,6 +349,111 @@ impl App {
                 });
             });
     }
+}
+
+fn review_umas(ui: &mut egui::Ui, umas: &Trainees, rows: &mut [Row]) {
+    egui::Grid::new("review").striped(true).show(ui, |ui| {
+        for title in ["", "Uma", "Stars", "Potential", "Owned", "Change"] {
+            ui.strong(title);
+        }
+        ui.end_row();
+        for (n, row) in rows.iter_mut().enumerate() {
+            ui.image(&row.texture);
+            choose_uma(ui, n, umas, &mut row.id);
+            ui.add(egui::DragValue::new(&mut row.stars).range(1..=5));
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut row.potential).range(0..=5));
+                if row.potential == 0 {
+                    ui.colored_label(ui.visuals().warn_fg_color, "please check");
+                }
+            });
+            ui.checkbox(&mut row.owned, "");
+            ui.label(change(umas, row));
+            ui.end_row();
+        }
+    });
+}
+
+fn review_cards(ui: &mut egui::Ui, cards: &Cards, rows: &mut [CardRow]) {
+    let label = |id: u32| {
+        let card = cards.all.iter().find(|c| c.id == id);
+        card.map(|c| format!("{} {} {}", c.rarity_label(), c.character, c.title))
+            .unwrap_or_default()
+    };
+    egui::Grid::new("review").striped(true).show(ui, |ui| {
+        for title in ["", "Card", "Limit break", "Level", "Change"] {
+            ui.strong(title);
+        }
+        ui.end_row();
+        for (n, row) in rows.iter_mut().enumerate() {
+            ui.image(&row.texture);
+            egui::ComboBox::from_id_salt(("card", n))
+                .width(420.0)
+                .selected_text(
+                    row.id
+                        .map_or_else(|| "Which card is this?".to_owned(), label),
+                )
+                .show_ui(ui, |ui| {
+                    for card in cards.released() {
+                        ui.selectable_value(&mut row.id, Some(card.id), label(card.id));
+                    }
+                });
+            ui.add(egui::DragValue::new(&mut row.limit_break).range(0..=4));
+            ui.horizontal(|ui| {
+                if ui
+                    .add(egui::DragValue::new(&mut row.level).range(0..=50))
+                    .changed()
+                {
+                    row.sure = true;
+                }
+                let too_high = row.id.is_some_and(|id| {
+                    let cap = cards.all.iter().find(|c| c.id == id);
+                    cap.is_some_and(|c| row.level > c.level_cap(row.limit_break))
+                });
+                if row.level == 0 || !row.sure || too_high {
+                    ui.colored_label(ui.visuals().warn_fg_color, "please check");
+                }
+            });
+            ui.label(card_change(cards, row));
+            ui.end_row();
+        }
+    });
+}
+
+/// What to remember about a card: an unread level keeps the one known before,
+/// and no level is above what the limit break allows.
+fn card_reading(cards: &Cards, id: u32, row: &CardRow) -> Owned {
+    let before = cards.owned.get(&id).map(|o| o.level);
+    let level = if row.level > 0 {
+        row.level
+    } else {
+        before.unwrap_or(1)
+    };
+    let card = cards.all.iter().find(|c| c.id == id);
+    let cap = card.map_or(level, |c| c.level_cap(row.limit_break));
+    Owned {
+        limit_break: row.limit_break,
+        level: level.min(cap),
+    }
+}
+
+fn card_change(cards: &Cards, row: &CardRow) -> String {
+    let Some(id) = row.id else {
+        return "Left out".into();
+    };
+    let new = card_reading(cards, id, row);
+    let Some(old) = cards.owned.get(&id) else {
+        return "New".into();
+    };
+    let mut changes = Vec::new();
+    if old.limit_break != new.limit_break {
+        let (a, b) = (old.limit_break, new.limit_break);
+        changes.push(format!("limit break {a} to {b}"));
+    }
+    if old.level != new.level {
+        changes.push(format!("level {} to {}", old.level, new.level));
+    }
+    changes.join(", ")
 }
 
 /// A list of every Uma, to name a tile or to correct its name.
