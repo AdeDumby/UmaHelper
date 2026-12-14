@@ -30,7 +30,8 @@ Then drop or paste a screenshot.
   potential level unlocks, with the skills
   those can evolve into and what that takes. Hover a skill's name to read what it does.
 - **Deck** ranks your cards for one race: pick an Uma and a track, distance and style, and skills the
-  game would never activate there are left out. Click six cards to see their boosts together (Race
+  game would never activate there are left out, as are those asking for a place in the field the style
+  seldom holds. Every skill is labelled with what it is limited to. Click six cards to see their boosts together (Race
   Bonus against the suggested 34%) and the skills they can give. One card you do not own can be added
   as borrowed, at full limit break. A card that replaces one of the same character takes its place.
 - Other screens are saved with the type you choose.

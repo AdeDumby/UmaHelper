@@ -169,6 +169,7 @@ mod tests {
         assert_eq!(skills_in(&last.effect).collect::<Vec<_>>(), [200511]);
         let skill = Skill {
             fits: None,
+            rarely: None,
             name: "In Body and Mind".into(),
             description: String::new(),
             rarity: 2,

@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     card_list,
     cards::{Card, Cards},
-    skills::Skills,
+    skills::{Skill, Skills},
+    trainees::GROUPS,
 };
 
 pub const SIZE: usize = 6;
@@ -59,11 +60,11 @@ impl Build {
 }
 
 /// Whether a condition as the database writes it can hold in this race.
-/// Alternatives are split by `@`, and the parts of one by `&`. Only the parts
-/// about the race itself are looked at.
-fn possible(condition: &str, track: usize, distance: usize, style: usize) -> bool {
+/// Alternatives are split by `@`, and the parts of one by `&`. With `placed`,
+/// it also has to suit where the style usually runs.
+fn possible(condition: &str, track: usize, distance: usize, style: usize, placed: bool) -> bool {
     condition.split('@').any(|alternative| {
-        alternative.split('&').all(|part| {
+        let race = alternative.split('&').all(|part| {
             for (name, value) in [
                 ("ground_type", track),
                 ("distance_type", distance),
@@ -82,18 +83,81 @@ fn possible(condition: &str, track: usize, distance: usize, style: usize) -> boo
                 }
             }
             true
-        })
+        });
+        race && !(placed && out_of_place(alternative, style))
     })
 }
 
+/// Whether a style is seldom where this asks her to be. A Front Runner is
+/// seldom in the back half of the field, and an End Closer is seldom near the
+/// front before the late race. `order_rate` is how far back she is, in percent.
+fn out_of_place(condition: &str, style: usize) -> bool {
+    let number = |part: &str, name: &str| {
+        part.strip_prefix(name)
+            .and_then(|rest| rest.parse::<u32>().ok())
+    };
+    let parts = || condition.split('&');
+    match style {
+        0 => parts().any(|p| {
+            [">=", ">"]
+                .iter()
+                .any(|op| number(p, &format!("order_rate{op}")).is_some_and(|n| n >= 50))
+        }),
+        3 => {
+            let early = parts()
+                .any(|p| p.starts_with("phase") && (p.ends_with("==0") || p.ends_with("==1")));
+            let ahead = parts()
+                .any(|p| p == "order==1" || number(p, "order_rate<=").is_some_and(|n| n <= 40));
+            early && ahead
+        }
+        _ => false,
+    }
+}
+
 /// The races a skill can work in, from its ways of activating, each a
-/// precondition and a condition. All but the first may be empty.
-pub fn fits(ways: &[(String, String)]) -> u32 {
-    races(|t, d, s| {
-        ways.iter().enumerate().any(|(n, (before, when))| {
-            (n == 0 || !when.is_empty()) && possible(before, t, d, s) && possible(when, t, d, s)
+/// precondition and a condition. All but the first may be empty. The second
+/// mask is those of them where the running style makes it unlikely.
+pub fn fits(ways: &[(String, String)]) -> (u32, u32) {
+    let within = |placed| {
+        races(|t, d, s| {
+            ways.iter().enumerate().any(|(n, (before, when))| {
+                (n == 0 || !matches!(when.as_str(), "" | "0"))
+                    && possible(before, t, d, s, placed)
+                    && possible(when, t, d, s, placed)
+            })
         })
-    })
+    };
+    let game = within(false);
+    (game, game & !within(true))
+}
+
+/// Says which styles, distances or tracks a skill is no use to.
+pub fn limits(skill: &Skill) -> Option<String> {
+    let fits = skill.fits?;
+    let usable = fits & !skill.rarely.unwrap_or(0);
+    let mut notes = Vec::new();
+    // Style first, then distance, then track.
+    for (group, (_, names)) in GROUPS.into_iter().enumerate().rev() {
+        let at = |value| {
+            let mut build = Build::default();
+            *[&mut build.track, &mut build.distance, &mut build.style][group] = Some(value);
+            build.mask()
+        };
+        let works = |mask: u32| -> Vec<&str> {
+            let values = names.iter().enumerate();
+            let kept = values.filter(|&(value, _)| mask & at(value) != 0);
+            kept.map(|(_, &name)| name).collect()
+        };
+        let (game, likely) = (works(fits), works(usable));
+        if game.len() < names.len() {
+            notes.push(format!("{} only", game.join(" or ")));
+        }
+        let seldom: Vec<&str> = game.into_iter().filter(|n| !likely.contains(n)).collect();
+        if !seldom.is_empty() {
+            notes.push(format!("not for {}", seldom.join(" or ")));
+        }
+    }
+    (!notes.is_empty()).then(|| format!("({})", notes.join(", ")))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,10 +172,13 @@ pub enum Suits {
 }
 
 pub fn suits(skills: &Skills, id: u32, build: Build) -> Suits {
-    let Some(fits) = skills.get(&id).and_then(|s| s.fits) else {
+    let Some(skill) = skills.get(&id) else {
         return Suits::Yes;
     };
-    if fits & build.mask() == 0 {
+    let Some(fits) = skill.fits else {
+        return Suits::Yes;
+    };
+    if fits & !skill.rarely.unwrap_or(0) & build.mask() == 0 {
         return Suits::No;
     }
     // Limited in one respect: some value of it never fits.
@@ -249,11 +316,13 @@ mod tests {
             .iter()
             .map(|&(a, b)| (a.to_owned(), b.to_owned()))
             .collect();
+        let (fits, rarely) = fits(&ways);
         let skill = crate::skills::Skill {
             name: String::new(),
             description: String::new(),
             rarity: 1,
-            fits: Some(fits(&ways)),
+            fits: Some(fits),
+            rarely: Some(rarely),
         };
         Skills::from([(1, skill)])
     }
@@ -277,6 +346,10 @@ mod tests {
         assert_eq!(suits(&both, 1, build(0, 0)), Suits::Tailored);
         assert_eq!(suits(&both, 1, build(1, 0)), Suits::No);
 
+        // The database writes some missing second ways as 0.
+        let one = skill(&[("", "running_style==2"), ("", "0")]);
+        assert_eq!(suits(&one, 1, build(0, 0)), Suits::No);
+
         let not_medium = skill(&[("", "distance_type!=3")]);
         assert_eq!(suits(&not_medium, 1, build(2, 0)), Suits::No);
         assert_eq!(suits(&not_medium, 1, build(3, 0)), Suits::Tailored);
@@ -286,5 +359,60 @@ mod tests {
     fn counts_of_other_runners_are_not_the_players_style() {
         let crowd = skill(&[("", "running_style_count_same_rate>=40")]);
         assert_eq!(suits(&crowd, 1, build(0, 0)), Suits::Yes);
+    }
+
+    #[test]
+    fn placement_rules_out_what_the_game_allows() {
+        let back = skill(&[("", "phase==1&order_rate>=50")]);
+        assert_eq!(suits(&back, 1, build(1, 0)), Suits::No);
+        assert_eq!(suits(&back, 1, build(1, 2)), Suits::Yes);
+        assert_eq!(limits(&back[&1]).unwrap(), "(not for Front)");
+
+        let ahead = skill(&[("", "phase_random==1&order_rate<=40")]);
+        assert_eq!(suits(&ahead, 1, build(1, 3)), Suits::No);
+        assert_eq!(suits(&ahead, 1, build(1, 1)), Suits::Yes);
+
+        let closer = skill(&[("", "running_style==4&distance_type==2")]);
+        assert_eq!(limits(&closer[&1]).unwrap(), "(End only, Mile only)");
+    }
+
+    /// `UMAHELPER_MDB=master.mdb cargo test -- --ignored named_in_descriptions`
+    #[test]
+    #[ignore = "needs the game's database"]
+    fn limits_named_in_descriptions_are_followed() {
+        let path = std::env::var("UMAHELPER_MDB").unwrap();
+        let db = rusqlite::Connection::open(path).unwrap();
+        let skills = crate::skills::read(&db).unwrap();
+        let named = [
+            ("(Sprint)", Some(0), None),
+            ("(Mile)", Some(1), None),
+            ("(Medium)", Some(2), None),
+            ("(Long)", Some(3), None),
+            ("(Front Runner)", None, Some(0)),
+            ("(Pace Chaser)", None, Some(1)),
+            ("(Late Surger)", None, Some(2)),
+            ("(End Closer)", None, Some(3)),
+        ];
+        let mut wrong = Vec::new();
+        let mut checked = 0;
+        for (id, skill) in &skills {
+            for (tag, distance, style) in named {
+                if !skill.description.contains(tag) {
+                    continue;
+                }
+                checked += 1;
+                for d in 0..DISTANCES {
+                    for s in 0..STYLES {
+                        let named_here =
+                            distance.is_none_or(|x| x == d) && style.is_none_or(|x| x == s);
+                        if !named_here && suits(&skills, *id, build(d, s)) != Suits::No {
+                            wrong.push((skill.name.clone(), tag, d, s));
+                        }
+                    }
+                }
+            }
+        }
+        println!("{checked} skills checked");
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 }

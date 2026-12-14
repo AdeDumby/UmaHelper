@@ -129,14 +129,21 @@ fn needs_import(data: &Data, dir: &Path) -> bool {
     let ours = changed(&dir.join("cards.json"));
     data.cards.all.is_empty()
         || data.umas.all.is_empty()
-        || data.cards.skills.is_empty()
-        || data.cards.skills.values().any(|s| s.fits.is_none())
-        || data
-            .umas
-            .all
-            .iter()
-            .any(|t| t.aptitudes.is_none() || t.skills.evolutions.is_none())
+        || outdated(data)
         || game.zip(ours).is_some_and(|(game, ours)| game > ours)
+}
+
+/// True if the lists were imported by an earlier version that kept less.
+fn outdated(data: &Data) -> bool {
+    let cards = &data.cards;
+    !cards.all.is_empty()
+        && (cards.skills.is_empty()
+            || cards.skills.values().any(|s| s.rarely.is_none())
+            || data
+                .umas
+                .all
+                .iter()
+                .any(|t| t.aptitudes.is_none() || t.skills.evolutions.is_none()))
 }
 
 impl App {
@@ -147,7 +154,8 @@ impl App {
             Ok(Data { store, umas, cards })
         });
         let needs_import = data.as_ref().is_ok_and(|d| needs_import(d, dir));
-        Self {
+        let stale = data.as_ref().is_ok_and(outdated);
+        let mut app = Self {
             dir: dir.to_owned(),
             settings: Settings::open(dir),
             needs_import,
@@ -163,7 +171,12 @@ impl App {
             umas_page: UmasPage::default(),
             cards_page: CardsPage::default(),
             deck_page: DeckPage::new(dir),
+        };
+        // After an update of the app, read the game again without being asked.
+        if stale && cards::default_database().is_some() {
+            app.import_game(None);
         }
+        app
     }
 
     /// Reads the cards and Umas out of the game's database.

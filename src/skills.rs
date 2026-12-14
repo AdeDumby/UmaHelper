@@ -20,6 +20,9 @@ pub struct Skill {
     /// in lists imported before this was kept.
     #[serde(default)]
     pub fits: Option<u32>,
+    /// Those of them where the running style makes it unlikely to activate.
+    #[serde(default)]
+    pub rarely: Option<u32>,
 }
 
 pub type Skills = BTreeMap<u32, Skill>;
@@ -37,8 +40,10 @@ pub fn read(db: &Connection) -> Result<Skills> {
         let text = |n| r.get::<_, String>(n);
         let first = (text(4)?, text(5)?);
         let second = (text(6)?, text(7)?);
+        let (fits, rarely) = deck::fits(&[first, second]);
         let skill = Skill {
-            fits: Some(deck::fits(&[first, second])),
+            fits: Some(fits),
+            rarely: Some(rarely),
             rarity: r.get(1)?,
             name: r.get(2)?,
             description: r.get(3)?,
@@ -69,6 +74,9 @@ pub fn show(ui: &mut egui::Ui, skills: &Skills, id: u32, tag: Option<&str>, dim:
         let label = ui.colored_label(color, name(skills, id));
         if let Some(skill) = skills.get(&id) {
             label.on_hover_text(&skill.description);
+        }
+        if let Some(limits) = skills.get(&id).and_then(deck::limits) {
+            ui.weak(limits);
         }
         if let Some(tag) = tag {
             ui.weak(tag);

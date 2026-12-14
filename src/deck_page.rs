@@ -241,6 +241,11 @@ impl DeckPage {
             ui.label("Add your cards first, from a screenshot or the Cards page.");
             return;
         }
+        if cards.skills.values().any(|s| s.rarely.is_none()) {
+            let text = "Import from the game (in Settings) first, to filter skills by race.";
+            ui.colored_label(ui.visuals().warn_fg_color, text);
+            return;
+        }
         // A card of the Uma's own character can't be in her deck.
         let herself = self
             .deck
