@@ -12,7 +12,8 @@ Drop or paste a screenshot.
   after that. Only fully visible tiles are read, so scroll and add more screenshots to cover the list.
 - **My Umas** can be filtered by stars and potential.
 - **My cards** lists every support card, imported from the game's own `master.mdb`
-  (read only; import again after game updates). Tick the ones you own and set their limit break.
+  (read only; import again after game updates). Tick the ones you own and set their limit break and level.
+  Click a name to see its effects at that level.
   Card pictures can be downloaded from [umamusu.wiki](https://umamusu.wiki) to your PC.
   They belong to Cygames and are not part of this repository.
 - Other screens are saved with the type you choose.
@@ -23,7 +24,6 @@ The reader was made from 16:10 PC screenshots of the Global version.
 
 ## Planned
 
-- Card effects and substats.
 - Read the career result, Team Trials composition and pull results
   (image matching, with Tesseract for text).
 - Track runs, rewards and what changed after a pull.

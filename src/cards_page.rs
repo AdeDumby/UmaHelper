@@ -10,9 +10,9 @@ use std::{
 
 use eframe::egui;
 
-use crate::cards::{self, Card, Cards, Kind};
+use crate::cards::{self, Card, Cards, Kind, Owned};
 
-const ROW_HEIGHT: f32 = 64.0;
+const ROW_HEIGHT: f32 = 72.0;
 
 /// Progress of the picture download: a message, and whether it has finished.
 type Progress = (String, bool);
@@ -26,6 +26,8 @@ pub struct CardsPage {
     status: String,
     textures: HashMap<u32, egui::TextureHandle>,
     download: Option<mpsc::Receiver<Progress>>,
+    /// The card whose effects are shown.
+    selected: Option<u32>,
 }
 
 impl CardsPage {
@@ -86,6 +88,7 @@ impl CardsPage {
             }
         }
 
+        self.details(ui, cards);
         ui.heading(format!("{} cards owned", cards.owned.len()));
         ui.horizontal(|ui| {
             if ui.button("Import from the game").clicked() {
@@ -150,14 +153,71 @@ impl CardsPage {
         }
     }
 
+    /// The side panel with the selected card's effects at its level.
+    fn details(&mut self, ui: &mut egui::Ui, cards: &Cards) {
+        let selected = self.selected;
+        let Some(card) = cards.all.iter().find(|c| Some(c.id) == selected) else {
+            return;
+        };
+        let owned = cards.owned.get(&card.id);
+        egui::Panel::right("card_details")
+            .default_size(280.0)
+            .show(ui, |ui| {
+                if ui.button("Close").clicked() {
+                    self.selected = None;
+                }
+                ui.heading(format!("{} {}", card.rarity_label(), card.character));
+                ui.label(&card.title);
+                let level = match owned {
+                    Some(o) => {
+                        ui.strong(format!("Level {}, limit break {}", o.level, o.limit_break));
+                        o.level
+                    }
+                    None => {
+                        let cap = card.level_cap(4);
+                        ui.strong(format!("Not owned: shown at level {cap}"));
+                        cap
+                    }
+                };
+                ui.separator();
+                if card.effects.is_empty() {
+                    ui.label("Import from the game again to see effects.");
+                    return;
+                }
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    egui::Grid::new("effects").striped(true).show(ui, |ui| {
+                        for effect in &card.effects {
+                            if let Some(value) = effect.at(level) {
+                                ui.label(&effect.name);
+                                ui.label(amount(value, effect.percent));
+                                ui.end_row();
+                            }
+                        }
+                    });
+                    if let Some(unique) = &card.unique {
+                        ui.separator();
+                        let locked = if level < unique.level { "locked, " } else { "" };
+                        ui.strong(format!("Unique ({locked}level {})", unique.level));
+                        ui.label(&unique.description);
+                        for (name, value, percent) in &unique.bonuses {
+                            ui.label(format!("{name} +{}", amount(*value, *percent)));
+                        }
+                    }
+                });
+            });
+    }
+
     /// Returns whether ownership changed.
     fn row(&mut self, ui: &mut egui::Ui, cards: &mut Cards, card: &Card) -> bool {
-        let mut limit_break = cards.owned.get(&card.id).copied();
-        let before = limit_break;
+        let mut entry = cards.owned.get(&card.id).copied();
+        let before = entry;
 
-        let mut owned = limit_break.is_some();
+        let mut owned = entry.is_some();
         if ui.checkbox(&mut owned, "").changed() {
-            limit_break = owned.then_some(0);
+            entry = owned.then_some(Owned {
+                limit_break: 0,
+                level: 1,
+            });
         }
         let size = egui::vec2(45.0, 60.0);
         match self.picture(ui.ctx(), cards, card.id) {
@@ -169,21 +229,34 @@ impl CardsPage {
             }
         }
         ui.vertical(|ui| {
-            ui.strong(format!("{} {}", card.rarity_label(), card.character));
-            ui.label(format!("{:?} {}", card.kind, card.title));
-        });
-        if let Some(level) = &mut limit_break {
-            ui.label("Limit break");
-            for value in 0..=4 {
-                ui.selectable_value(level, value, value.to_string());
+            let name = format!("{} {}", card.rarity_label(), card.character);
+            let selected = self.selected == Some(card.id);
+            if ui.selectable_label(selected, name).clicked() {
+                self.selected = Some(card.id);
             }
-        }
+            ui.label(format!("{:?} {}", card.kind, card.title));
+            if let Some(entry) = &mut entry {
+                ui.horizontal(|ui| {
+                    ui.label("Limit break");
+                    for value in 0..=4 {
+                        ui.selectable_value(&mut entry.limit_break, value, value.to_string());
+                    }
+                    let cap = card.level_cap(entry.limit_break);
+                    ui.label("Level");
+                    ui.add(egui::DragValue::new(&mut entry.level).range(1..=cap));
+                    entry.level = entry.level.min(cap);
+                    if ui.button(format!("Max {cap}")).clicked() {
+                        entry.level = cap;
+                    }
+                });
+            }
+        });
 
-        match limit_break {
-            Some(level) => cards.owned.insert(card.id, level),
+        match entry {
+            Some(entry) => cards.owned.insert(card.id, entry),
             None => cards.owned.remove(&card.id),
         };
-        before != limit_break
+        before != entry
     }
 
     /// Loaded when first shown.
@@ -200,6 +273,14 @@ impl CardsPage {
             entry.insert(ctx.load_texture("card", pixels, egui::TextureOptions::LINEAR));
         }
         self.textures.get(&id).cloned()
+    }
+}
+
+fn amount(value: i32, percent: bool) -> String {
+    if percent {
+        format!("{value}%")
+    } else {
+        value.to_string()
     }
 }
 

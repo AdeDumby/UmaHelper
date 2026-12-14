@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -50,6 +50,73 @@ impl Kind {
     }
 }
 
+/// The levels the database gives values for, after the value at level 1.
+const BREAKPOINTS: [u8; 11] = [1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Effect {
+    pub name: String,
+    pub percent: bool,
+    /// The value at each of `BREAKPOINTS`, or -1 where none is given.
+    points: [i32; 11],
+}
+
+impl Effect {
+    /// The value at a level, or `None` if the effect isn't unlocked yet.
+    /// Between two given values it rises evenly, rounded down.
+    pub fn at(&self, level: u8) -> Option<i32> {
+        let given = BREAKPOINTS
+            .into_iter()
+            .zip(self.points)
+            .filter(|&(_, value)| value >= 0);
+        let (from, low) = given.clone().take_while(|&(l, _)| l <= level).last()?;
+        let Some((to, high)) = given.clone().find(|&(l, _)| l > level) else {
+            return Some(low);
+        };
+        Some(low + (high - low) * i32::from(level - from) / i32::from(to - from))
+    }
+}
+
+/// A card's own extra effect.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Unique {
+    /// Active from this level on.
+    pub level: u8,
+    /// The game's short description, including any condition.
+    pub description: String,
+    /// Plain bonuses as name, value and whether it's a percentage. Conditional
+    /// ones are only described.
+    pub bonuses: Vec<(String, i32, bool)>,
+}
+
+/// The limit break and level of a card the player has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Saved")]
+pub struct Owned {
+    pub limit_break: u8,
+    pub level: u8,
+}
+
+/// Earlier versions saved only the limit break.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    LimitBreak(u8),
+    Both { limit_break: u8, level: u8 },
+}
+
+impl From<Saved> for Owned {
+    fn from(saved: Saved) -> Self {
+        match saved {
+            Saved::LimitBreak(limit_break) => Self {
+                limit_break,
+                level: 1,
+            },
+            Saved::Both { limit_break, level } => Self { limit_break, level },
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Card {
     pub id: u32,
@@ -60,9 +127,19 @@ pub struct Card {
     pub kind: Kind,
     /// Release time, in seconds since the Unix epoch.
     pub released: i64,
+    /// Empty in lists imported by earlier versions.
+    #[serde(default)]
+    pub effects: Vec<Effect>,
+    #[serde(default)]
+    pub unique: Option<Unique>,
 }
 
 impl Card {
+    /// The highest level a limit break allows.
+    pub fn level_cap(&self, limit_break: u8) -> u8 {
+        15 + 5 * self.rarity + 5 * limit_break
+    }
+
     pub fn rarity_label(&self) -> &'static str {
         match self.rarity {
             1 => "R",
@@ -108,16 +185,96 @@ fn read_database(path: &Path) -> Result<Vec<Card>> {
             rarity,
             kind,
             released,
+            effects: Vec::new(),
+            unique: None,
         });
     }
+    for card in &mut cards {
+        read_effects(&db, card).with_context(|| format!("card {}", card.id))?;
+    }
     Ok(cards)
+}
+
+/// Whether the game shows an effect type as a percentage.
+fn is_percent(kind: i64) -> bool {
+    matches!(kind, 1 | 2 | 8 | 15 | 16 | 18 | 25..=28 | 30 | 31)
+}
+
+/// The text of a `text_data` entry, if there is one.
+fn text(db: &Connection, category: u32, index: i64) -> Result<Option<String>> {
+    Ok(db
+        .query_row(
+            "select text from text_data where category = ?1 and \"index\" = ?2",
+            [i64::from(category), index],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn read_effects(db: &Connection, card: &mut Card) -> Result<()> {
+    // Category 151 names the effect types, 155 describes unique effects.
+    let name = |kind| -> Result<String> {
+        Ok(text(db, 151, kind)?.unwrap_or_else(|| format!("Effect {kind}")))
+    };
+
+    let mut query = db.prepare_cached(
+        "select e.type, e.init, e.limit_lv5, e.limit_lv10, e.limit_lv15, e.limit_lv20,
+                e.limit_lv25, e.limit_lv30, e.limit_lv35, e.limit_lv40, e.limit_lv45,
+                e.limit_lv50
+         from support_card_data s
+         join support_card_effect_table e on e.id = s.effect_table_id
+         where s.id = ?1 order by e.type",
+    )?;
+    let mut rows = query.query([card.id])?;
+    while let Some(r) = rows.next()? {
+        let kind: i64 = r.get(0)?;
+        let mut points = [-1; 11];
+        for (n, point) in points.iter_mut().enumerate() {
+            *point = r.get(n + 1)?;
+        }
+        card.effects.push(Effect {
+            name: name(kind)?,
+            percent: is_percent(kind),
+            points,
+        });
+    }
+
+    let unique = db
+        .query_row(
+            "select u.lv, u.type_0, u.value_0, u.type_1, u.value_1
+             from support_card_data s
+             join support_card_unique_effect u on u.id = s.unique_effect_id
+             where s.id = ?1",
+            [card.id],
+            |r| {
+                let first: (i64, i32) = (r.get(1)?, r.get(2)?);
+                let second: (i64, i32) = (r.get(3)?, r.get(4)?);
+                Ok((r.get::<_, u8>(0)?, [first, second]))
+            },
+        )
+        .optional()?;
+    if let Some((level, parts)) = unique {
+        let mut bonuses = Vec::new();
+        // Types from 101 up are conditional and have other meanings.
+        for (kind, value) in parts {
+            if (1..100).contains(&kind) {
+                bonuses.push((name(kind)?, value, is_percent(kind)));
+            }
+        }
+        card.unique = Some(Unique {
+            level,
+            description: text(db, 155, i64::from(card.id))?.unwrap_or_default(),
+            bonuses,
+        });
+    }
+    Ok(())
 }
 
 pub struct Cards {
     dir: PathBuf,
     pub all: Vec<Card>,
-    /// Card id to limit break (0 to 4), for the cards the player has.
-    pub owned: BTreeMap<u32, u8>,
+    /// The cards the player has, by card id.
+    pub owned: BTreeMap<u32, Owned>,
 }
 
 fn load<T: DeserializeOwned + Default>(file: &Path) -> Result<T> {
@@ -205,8 +362,18 @@ mod tests {
             "create table support_card_data
                (id, rarity, support_card_type, command_id, start_date);
              create table text_data (category, \"index\", text);
-             insert into support_card_data values (30028, 3, 1, 101, 0);
-             insert into support_card_data values (30021, 3, 2, 0, 99999999999);
+             alter table support_card_data add column effect_table_id;
+             alter table support_card_data add column unique_effect_id;
+             create table support_card_effect_table
+               (id, type, init, limit_lv5, limit_lv10, limit_lv15, limit_lv20, limit_lv25,
+                limit_lv30, limit_lv35, limit_lv40, limit_lv45, limit_lv50);
+             create table support_card_unique_effect (id, lv, type_0, value_0, type_1, value_1);
+             insert into support_card_data values (30028, 3, 1, 101, 0, 1, 1);
+             insert into support_card_data values (30021, 3, 2, 0, 99999999999, 2, 2);
+             insert into support_card_effect_table
+               values (1, 1, 10, -1, -1, -1, -1, 20, 20, -1, -1, 25, -1);
+             insert into support_card_unique_effect values (1, 30, 8, 5, 101, 100);
+             insert into text_data values (151, 1, 'Friendship Bonus'), (151, 8, 'Training');
              insert into text_data values (76, 30028, '[Fire]'), (77, 30028, 'Kitasan Black');
              insert into text_data values (76, 30021, '[Desk]'), (77, 30021, 'Tazuna');",
         )
@@ -220,13 +387,50 @@ mod tests {
         let path = database(dir.path());
         let mut cards = Cards::open(dir.path()).unwrap();
         assert_eq!(cards.import(&path).unwrap(), 2);
-        cards.owned.insert(30028, 2);
+        let owned = Owned {
+            limit_break: 2,
+            level: 33,
+        };
+        cards.owned.insert(30028, owned);
         cards.save_owned().unwrap();
 
         let cards = Cards::open(dir.path()).unwrap();
         let released: Vec<_> = cards.released().map(|c| (c.id, c.kind)).collect();
         assert_eq!(released, [(30028, Kind::Speed)]);
-        assert_eq!(cards.owned.get(&30028), Some(&2));
+        assert_eq!(cards.owned.get(&30028), Some(&owned));
+
+        let card = cards.all.iter().find(|c| c.id == 30028).unwrap();
+        assert_eq!(card.effects[0].at(1), Some(10));
+        assert_eq!(card.effects[0].at(13), Some(15));
+        assert_eq!(card.effects[0].at(50), Some(25));
+        assert_eq!(card.level_cap(2), 40);
+        let unique = card.unique.as_ref().unwrap();
+        assert_eq!(unique.bonuses, [("Training".to_owned(), 5, true)]);
+    }
+
+    #[test]
+    fn an_effect_is_locked_until_its_first_value() {
+        let mut points = [-1; 11];
+        points[9] = 40;
+        points[10] = 80;
+        let effect = Effect {
+            name: String::new(),
+            percent: false,
+            points,
+        };
+        assert_eq!(effect.at(44), None);
+        assert_eq!(effect.at(45), Some(40));
+        assert_eq!(effect.at(47), Some(56));
+    }
+
+    #[test]
+    fn the_old_owned_format_still_loads() {
+        let owned: BTreeMap<u32, Owned> = serde_json::from_str(r#"{"30028": 3}"#).unwrap();
+        let expected = Owned {
+            limit_break: 3,
+            level: 1,
+        };
+        assert_eq!(owned[&30028], expected);
     }
 
     /// `UMAHELPER_MDB=master.mdb cargo test -- --ignored real_database`
@@ -242,5 +446,12 @@ mod tests {
         println!("{} cards", cards.len());
         let kitasan = cards.iter().find(|c| c.id == 30028).unwrap();
         assert_eq!((kitasan.kind, kitasan.rarity), (Kind::Speed, 3));
+        for level in [30, 50] {
+            println!("{} at {level}", kitasan.character);
+            for e in &kitasan.effects {
+                println!("  {}: {:?}", e.name, e.at(level));
+            }
+        }
+        println!("  {:?}", kitasan.unique);
     }
 }
