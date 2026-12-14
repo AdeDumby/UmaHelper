@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeSet, HashMap, hash_map::Entry},
     path::Path,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use eframe::egui::{
@@ -15,7 +16,7 @@ use crate::{
     scroll::LeftScroll,
     skills::{self as skill_list, Skills},
     textures::{Texture, Textures, game_font},
-    trainees::{Aptitudes, GROUPS, Trainee, Trainees, Uma, grade},
+    trainees::{Aptitudes, Evolution, GROUPS, Trainee, Trainees, Uma, grade},
 };
 
 const TILE: f32 = 112.0;
@@ -290,8 +291,25 @@ fn uma_skills(ui: &mut egui::Ui, skills: &Skills, trainee: &Trainee, uma: Uma) {
                 let locked = potential.is_some_and(|p| p < level);
                 let tag = format!("Potential {level}");
                 skill_list::show(ui, skills, id, Some(&tag), locked);
+                let evolutions = own.evolutions.iter().flatten();
+                for evolution in evolutions.filter(|e| e.potential == level && is_out(e)) {
+                    ui.indent(evolution.skill, |ui| {
+                        let tag = Some("Evolved");
+                        skill_list::show(ui, skills, evolution.skill, tag, locked);
+                        for (n, any) in evolution.conditions.iter().enumerate() {
+                            let text = format!("{}. {}", n + 1, any.join("\nor: "));
+                            let text = egui::RichText::new(text).size(11.5);
+                            ui.add(egui::Label::new(text).wrap());
+                        }
+                    });
+                }
             }
         });
+}
+
+fn is_out(evolution: &Evolution) -> bool {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.is_ok_and(|now| evolution.released <= now.as_secs() as i64)
 }
 
 fn aptitude_choices(ui: &mut egui::Ui, wanted: &mut Aptitude) {
@@ -352,6 +370,7 @@ fn aptitude_table(
                     let place = Rect::from_min_size(pos2(left, row.top()), vec2(each, ROW));
                     painter.rect(place, 6.0, Color32::WHITE, border, StrokeKind::Inside);
                     let letter = vec2(17.0, 17.0);
+                    let drawn = vec2(23.0, 23.0);
                     let middle = pos2(place.right() - letter.x / 2.0 - 2.0, place.center().y);
                     let text_at = pos2((place.left() + middle.x - letter.x / 2.0) / 2.0, middle.y);
                     painter.text(text_at, Align2::CENTER_CENTER, *name, font.clone(), brown);
@@ -359,7 +378,7 @@ fn aptitude_table(
                     match letters.get(index).and_then(Option::as_ref) {
                         Some(texture) => {
                             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                            let square = Rect::from_center_size(middle, letter);
+                            let square = Rect::from_center_size(middle, drawn);
                             painter.image(texture.id(), square, uv, Color32::WHITE);
                         }
                         None => {

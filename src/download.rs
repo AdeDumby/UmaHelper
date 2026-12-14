@@ -30,6 +30,8 @@ pub struct Downloads {
     folder: PathBuf,
     missing: Vec<Wanted>,
     events_missing: bool,
+    /// Whether the small art has been asked for since the app started.
+    art_tried: bool,
     /// Set when a download ends, until the app has seen it.
     finished: bool,
     looked: Option<Instant>,
@@ -45,6 +47,7 @@ impl Downloads {
             missing: Vec::new(),
             events_missing: false,
             finished: false,
+            art_tried: false,
             looked: None,
             running: None,
             done: 0.0,
@@ -102,6 +105,24 @@ impl Downloads {
         std::mem::take(&mut self.finished)
     }
 
+    /// The badges, icons and letters are few and tiny, and the pages look wrong
+    /// without them: fetch them without being asked, once.
+    pub fn fetch_art(&mut self, ctx: &egui::Context) {
+        if self.art_tried || self.running.is_some() {
+            return;
+        }
+        let art: Vec<Wanted> = self
+            .missing
+            .iter()
+            .filter(|(url, _)| url.contains("/w/images/"))
+            .cloned()
+            .collect();
+        if !art.is_empty() {
+            self.art_tried = true;
+            self.start(ctx.clone(), art, None);
+        }
+    }
+
     /// The download button, or how far along the download is.
     pub fn controls(&mut self, ui: &mut egui::Ui) {
         if self.running.is_some() {
@@ -114,7 +135,8 @@ impl Downloads {
             .on_hover_text("from umamusu.wiki")
             .clicked()
         {
-            self.start(ui.ctx().clone());
+            let events = self.events_missing.then(|| self.folder.join("events.json"));
+            self.start(ui.ctx().clone(), self.missing.clone(), events);
         }
         if !self.error.is_empty() {
             ui.label(&self.error);
@@ -127,11 +149,9 @@ impl Downloads {
         }
     }
 
-    fn start(&mut self, ctx: egui::Context) {
-        let missing = self.missing.clone();
+    fn start(&mut self, ctx: egui::Context, missing: Vec<Wanted>, events: Option<PathBuf>) {
         self.done = 0.0;
         self.error.clear();
-        let events = self.events_missing.then(|| self.folder.join("events.json"));
         let (send, receive) = mpsc::channel();
         self.running = Some(receive);
         thread::spawn(move || {

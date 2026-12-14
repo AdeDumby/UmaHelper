@@ -50,6 +50,21 @@ pub struct TraineeSkills {
     pub innate: Vec<u32>,
     /// The potential level that unlocks each, and the skill.
     pub awakening: Vec<(u8, u32)>,
+    /// `None` in lists imported before evolutions were kept.
+    #[serde(default)]
+    pub evolutions: Option<Vec<Evolution>>,
+}
+
+/// A better form one of her potential skills can take during a career.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Evolution {
+    /// The potential level of the skill it grows from.
+    pub potential: u8,
+    pub skill: u32,
+    /// When the game gets it, in seconds since 1970.
+    pub released: i64,
+    /// All of these must be met; any one wording within each will do.
+    pub conditions: Vec<Vec<String>>,
 }
 
 /// Grades from 1 (G) to 8 (S), in the order of `TRACKS`, `DISTANCES`, `STYLES`.
@@ -263,7 +278,45 @@ fn read_skills(db: &Connection, id: u32) -> Result<TraineeSkills> {
             rank => skills.awakening.push((rank, r.get(1)?)),
         }
     }
+    skills.evolutions = Some(read_evolutions(db, id)?);
     Ok(skills)
+}
+
+fn read_evolutions(db: &Connection, id: u32) -> Result<Vec<Evolution>> {
+    // Category 290 words the conditions. Rows sharing a number are alternatives.
+    let mut query = db.prepare_cached(
+        "select d.rank, d.skill_id, d.start_date, c.num, t.text
+         from skill_upgrade_description d
+         join skill_upgrade_condition c on c.description_id = d.id
+         join text_data t on t.category = 290 and t.\"index\" = c.id
+         where d.card_id = ?1 order by d.rank, d.id, c.num, c.sub_num",
+    )?;
+    let mut rows = query.query([id])?;
+    let mut evolutions: Vec<Evolution> = Vec::new();
+    let mut number = 0;
+    while let Some(r) = rows.next()? {
+        let (potential, skill): (u8, u32) = (r.get(0)?, r.get(1)?);
+        let (num, text): (u32, String) = (r.get(3)?, r.get(4)?);
+        if evolutions.last().is_none_or(|e| e.skill != skill) {
+            evolutions.push(Evolution {
+                potential,
+                skill,
+                released: r.get(2)?,
+                conditions: Vec::new(),
+            });
+            number = 0;
+        }
+        if let Some(evolution) = evolutions.last_mut() {
+            if num != number {
+                evolution.conditions.push(Vec::new());
+                number = num;
+            }
+            if let Some(any) = evolution.conditions.last_mut() {
+                any.push(text);
+            }
+        }
+    }
+    Ok(evolutions)
 }
 
 #[cfg(test)]
@@ -309,5 +362,11 @@ mod tests {
         assert_eq!(first.skills.innate, [200512, 201352, 200732]);
         assert_eq!(first.skills.awakening.len(), 4);
         assert!(first.skills.unique.is_some());
+        let evolutions = first.skills.evolutions.as_ref().unwrap();
+        let levels: Vec<_> = evolutions.iter().map(|e| e.potential).collect();
+        assert_eq!(levels, [3, 5]);
+        // Win the Japan Cup or two G1 races, and reach 800 Wit.
+        let shape: Vec<_> = evolutions[1].conditions.iter().map(Vec::len).collect();
+        assert_eq!(shape, [2, 1]);
     }
 }

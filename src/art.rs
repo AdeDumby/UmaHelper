@@ -78,7 +78,12 @@ impl Art {
         let image = image::open(dir.join(icon.file_name())).ok()?.into_rgba8();
         let size = [image.width() as usize, image.height() as usize];
         let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-        let texture = ctx.load_texture(icon.file_name(), pixels, egui::TextureOptions::LINEAR);
+        // Smaller levels keep the shrunk picture clean.
+        let options = egui::TextureOptions {
+            mipmap_mode: Some(egui::TextureFilter::Linear),
+            ..egui::TextureOptions::LINEAR
+        };
+        let texture = ctx.load_texture(icon.file_name(), pixels, options);
         self.textures.insert(icon, texture.clone());
         Some(texture)
     }

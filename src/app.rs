@@ -127,7 +127,11 @@ fn needs_import(data: &Data, dir: &Path) -> bool {
     data.cards.all.is_empty()
         || data.umas.all.is_empty()
         || data.cards.skills.is_empty()
-        || data.umas.all.iter().any(|t| t.aptitudes.is_none())
+        || data
+            .umas
+            .all
+            .iter()
+            .any(|t| t.aptitudes.is_none() || t.skills.evolutions.is_none())
         || game.zip(ours).is_some_and(|(game, ours)| game > ours)
 }
 
@@ -625,6 +629,7 @@ impl eframe::App for App {
         self.take_input(&ctx);
         if let Ok(data) = &self.data {
             self.downloads.refresh(|| wanted(data));
+            self.downloads.fetch_art(&ctx);
         }
         if self.downloads.take_finished()
             && let Ok(data) = &mut self.data
