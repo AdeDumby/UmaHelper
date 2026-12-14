@@ -17,16 +17,20 @@ use eframe::egui;
 /// A picture the app wants: where it is and where to keep it.
 pub type Wanted = (String, PathBuf);
 
-/// Progress of a download: a message, and whether it has finished.
-type Progress = (String, bool);
+enum Progress {
+    /// How much is done, from 0 to 1.
+    At(f32),
+    /// Finished, with what went wrong if anything did.
+    Done(String),
+}
 
 pub struct Downloads {
     folder: PathBuf,
     missing: Vec<Wanted>,
-    total: usize,
     looked: Option<Instant>,
     running: Option<mpsc::Receiver<Progress>>,
-    pub status: String,
+    done: f32,
+    error: String,
 }
 
 impl Downloads {
@@ -34,22 +38,25 @@ impl Downloads {
         Self {
             folder: folder.to_owned(),
             missing: Vec::new(),
-            total: 0,
             looked: None,
             running: None,
-            status: String::new(),
+            done: 0.0,
+            error: String::new(),
         }
     }
 
     /// Call before drawing. Looks at the disk about once a second.
     pub fn refresh(&mut self, wanted: impl FnOnce() -> Vec<Wanted>) {
         if let Some(receive) = &self.running {
-            while let Ok((message, done)) = receive.try_recv() {
-                self.status = message;
-                if done {
-                    self.running = None;
-                    self.looked = None;
-                    break;
+            while let Ok(progress) = receive.try_recv() {
+                match progress {
+                    Progress::At(done) => self.done = done,
+                    Progress::Done(error) => {
+                        self.error = error;
+                        self.running = None;
+                        self.looked = None;
+                        break;
+                    }
                 }
             }
         }
@@ -58,7 +65,6 @@ impl Downloads {
             .is_none_or(|t| t.elapsed() > Duration::from_secs(1))
         {
             let mut all = wanted();
-            self.total = all.len();
             all.retain(|(_, file)| !file.exists());
             self.missing = all;
             self.looked = Some(Instant::now());
@@ -70,37 +76,40 @@ impl Downloads {
         self.looked = None;
     }
 
-    /// The buttons shared by the pages. Returns true to import from the game.
-    pub fn toolbar(&mut self, ui: &mut egui::Ui) -> bool {
-        let mut import = false;
-        ui.horizontal(|ui| {
-            import = ui.button("Import from the game").clicked();
-            if self.running.is_some() {
-                ui.spinner();
-            } else if !self.missing.is_empty() {
-                let label = format!("Download {} pictures", self.missing.len());
-                if ui
-                    .button(label)
-                    .on_hover_text("from umamusu.wiki")
-                    .clicked()
-                {
-                    self.start(ui.ctx().clone());
-                }
-            }
-            if ui.button("Open picture folder").clicked()
-                && let Err(e) = open_folder(&self.folder)
-            {
-                self.status = format!("{e:#}");
-            }
-            let saved = self.total - self.missing.len();
-            ui.weak(format!("{saved} of {} pictures saved", self.total));
-        });
-        ui.label(&self.status);
-        import
+    /// True if there are pictures to fetch, or some are being fetched.
+    pub fn is_needed(&self) -> bool {
+        self.running.is_some() || !self.missing.is_empty()
+    }
+
+    /// The download button, or how far along the download is.
+    pub fn controls(&mut self, ui: &mut egui::Ui) {
+        if self.running.is_some() {
+            ui.add(egui::ProgressBar::new(self.done).desired_width(240.0));
+        } else if ui
+            .add_enabled(
+                !self.missing.is_empty(),
+                egui::Button::new("Download pictures"),
+            )
+            .on_hover_text("from umamusu.wiki")
+            .clicked()
+        {
+            self.start(ui.ctx().clone());
+        }
+        if !self.error.is_empty() {
+            ui.label(&self.error);
+        }
+    }
+
+    pub fn open_folder(&mut self) {
+        if let Err(e) = open_folder(&self.folder) {
+            self.error = format!("{e:#}");
+        }
     }
 
     fn start(&mut self, ctx: egui::Context) {
         let missing = self.missing.clone();
+        self.done = 0.0;
+        self.error.clear();
         let (send, receive) = mpsc::channel();
         self.running = Some(receive);
         thread::spawn(move || {
@@ -120,16 +129,16 @@ impl Downloads {
                 if in_a_row >= 5 {
                     break;
                 }
-                let _ = send.send((format!("Downloading {} of {total}", n + 1), false));
+                let _ = send.send(Progress::At((n + 1) as f32 / total as f32));
                 ctx.request_repaint();
                 thread::sleep(Duration::from_millis(500));
             }
-            let message = if failed == 0 {
-                format!("Downloaded {total} pictures.")
+            let error = if failed == 0 {
+                String::new()
             } else {
-                format!("{failed} pictures failed, the last with: {last_error}")
+                format!("Some pictures didn't download: {last_error}")
             };
-            let _ = send.send((message, true));
+            let _ = send.send(Progress::Done(error));
             ctx.request_repaint();
         });
     }

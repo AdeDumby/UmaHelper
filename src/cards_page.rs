@@ -1,9 +1,6 @@
 //! The "My cards" page.
 
-use std::{
-    collections::{BTreeSet, HashMap, hash_map::Entry},
-    path::Path,
-};
+use std::collections::{BTreeSet, HashMap, hash_map::Entry};
 
 use eframe::egui;
 
@@ -11,7 +8,6 @@ use crate::{
     art::{Art, Icon},
     card_tile,
     cards::{Card, Cards, Kind, Owned},
-    download::Downloads,
     scroll::LeftScroll,
     textures::{Texture, Textures},
 };
@@ -40,24 +36,9 @@ pub struct CardsPage {
 }
 
 impl CardsPage {
-    pub fn import(&mut self, cards: &mut Cards, path: &Path) {
-        self.status = match cards.import(path) {
-            Ok(n) => format!("Imported {n} cards."),
-            Err(e) => format!("{e:#}"),
-        };
-    }
-
-    /// Returns true if the player asked to import from the game.
-    pub fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        cards: &mut Cards,
-        downloads: &mut Downloads,
-        textures: &mut Textures,
-    ) -> bool {
+    pub fn show(&mut self, ui: &mut egui::Ui, cards: &mut Cards, textures: &mut Textures) {
         self.details(ui, cards);
         ui.heading(format!("{} cards owned", cards.owned.len()));
-        let import = downloads.toolbar(ui);
         if !self.status.is_empty() {
             ui.label(&self.status);
         }
@@ -108,7 +89,6 @@ impl CardsPage {
             }
         });
         self.scroll = scroll;
-        import
     }
 
     /// Click to select, double-click to mark as owned or not.

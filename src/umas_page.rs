@@ -7,7 +7,6 @@ use eframe::egui::{
 };
 
 use crate::{
-    download::Downloads,
     filter::{Aptitude, Filter, Sort},
     scroll::LeftScroll,
     textures::{Texture, Textures, game_font},
@@ -37,18 +36,10 @@ pub struct UmasPage {
 }
 
 impl UmasPage {
-    /// Returns true if the player asked to import from the game.
-    pub fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        umas: &mut Trainees,
-        downloads: &mut Downloads,
-        textures: &mut Textures,
-    ) -> bool {
+    pub fn show(&mut self, ui: &mut egui::Ui, umas: &mut Trainees, textures: &mut Textures) {
         self.details(ui, umas);
         let owned = umas.mine.values().filter(|u| u.owned).count();
         ui.heading(format!("{owned} Umas owned"));
-        let import = downloads.toolbar(ui);
         if !self.status.is_empty() {
             ui.label(&self.status);
         }
@@ -118,7 +109,6 @@ impl UmasPage {
             }
         });
         self.scroll = scroll;
-        import
     }
 
     fn tile(

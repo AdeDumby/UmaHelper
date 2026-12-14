@@ -1,6 +1,9 @@
 //! The window: import a screenshot, check what was read, save it.
 
-use std::path::Path;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result};
 use eframe::egui;
@@ -76,9 +79,14 @@ enum Page {
     Import,
     Umas,
     Cards,
+    Settings,
 }
 
 pub struct App {
+    dir: PathBuf,
+    /// True if the lists from the game are missing or out of date.
+    needs_import: bool,
+    import_error: String,
     data: Result<Data>,
     page: Page,
     pending: Option<Pending>,
@@ -108,6 +116,17 @@ fn wanted(data: &Data) -> Vec<Wanted> {
     icons.chain(portraits).chain(pictures).collect()
 }
 
+/// True before the first import, and again once the game has newer data.
+fn needs_import(data: &Data, dir: &Path) -> bool {
+    let changed = |path: &Path| fs::metadata(path).and_then(|m| m.modified()).ok();
+    let game = cards::default_database().and_then(|d| changed(&d));
+    let ours = changed(&dir.join("cards.json"));
+    data.cards.all.is_empty()
+        || data.umas.all.is_empty()
+        || data.umas.all.iter().any(|t| t.aptitudes.is_none())
+        || game.zip(ours).is_some_and(|(game, ours)| game > ours)
+}
+
 impl App {
     pub fn new(dir: &Path) -> Self {
         let data = Store::open(dir).and_then(|store| {
@@ -115,7 +134,11 @@ impl App {
             let cards = Cards::open(dir)?;
             Ok(Data { store, umas, cards })
         });
+        let needs_import = data.as_ref().is_ok_and(|d| needs_import(d, dir));
         Self {
+            dir: dir.to_owned(),
+            needs_import,
+            import_error: String::new(),
             data,
             page: Page::Import,
             pending: None,
@@ -133,16 +156,17 @@ impl App {
         let Ok(data) = &mut self.data else { return };
         let found = cards::default_database();
         let Some(path) = database.or(found.as_deref()) else {
-            let message = "Game database not found. Drop master.mdb on this window.";
-            self.cards_page.status = message.into();
-            self.umas_page.status = message.into();
+            self.import_error = "Game database not found. Drop master.mdb on this window.".into();
             return;
         };
-        self.cards_page.import(&mut data.cards, path);
-        self.umas_page.status = match data.umas.import(path) {
-            Ok(n) => format!("Imported {n} Umas."),
-            Err(e) => format!("{e:#}"),
-        };
+        let result = data.cards.import(path).and_then(|_| data.umas.import(path));
+        match result {
+            Ok(_) => {
+                self.import_error.clear();
+                self.needs_import = needs_import(data, &self.dir);
+            }
+            Err(e) => self.import_error = format!("{e:#}"),
+        }
         self.downloads.look_again();
     }
 
@@ -161,11 +185,10 @@ impl App {
 
         let card_tiles = card_reader::read_card_list(&shot);
         let rows = if card_tiles.len() >= MIN_TILES {
-            self.status = format!("Card list: {} cards read.", card_tiles.len());
+            self.status.clear();
             let matcher = data.cards.matcher();
             if matcher.is_empty() {
-                self.status +=
-                    " To recognise them, import and download the pictures on My cards first.";
+                self.status = "Download the pictures first, to recognise the cards.".into();
             }
             Rows::Cards(
                 card_tiles
@@ -185,10 +208,10 @@ impl App {
                 self.status = "Not read automatically. Choose what it shows.".into();
                 Rows::None
             } else {
-                self.status = format!("Uma list: {} tiles read.", tiles.len());
+                self.status.clear();
                 let matcher = data.umas.matcher();
                 if matcher.is_empty() {
-                    self.status += " To recognise who is who, import and download the pictures on My Umas first.";
+                    self.status = "Download the pictures first, to recognise who is who.".into();
                 }
                 Rows::Umas(
                     tiles
@@ -223,7 +246,7 @@ impl App {
                 .is_some_and(|e| e.eq_ignore_ascii_case("mdb"))
             {
                 self.import_game(Some(&path));
-                self.page = Page::Cards;
+                self.page = Page::Import;
                 return;
             }
             let loaded = image::open(&path)
@@ -244,11 +267,41 @@ impl App {
         }
     }
 
-    fn import_page(&mut self, ui: &mut egui::Ui) {
-        ui.label("Drop a screenshot here, or press Ctrl+V.");
-        if let Ok(data) = &self.data {
-            ui.label(format!("{} screenshots saved", data.store.entries.len()));
+    /// Asks for whatever is still needed before screenshots can be read.
+    fn setup_prompt(&mut self, ui: &mut egui::Ui) {
+        if self.needs_import {
+            ui.label("Import your game's card and Uma lists.");
+            if ui.button("Import from the game").clicked() {
+                self.import_game(None);
+            }
+            if !self.import_error.is_empty() {
+                ui.label(&self.import_error);
+            }
+            ui.separator();
+        } else if self.downloads.is_needed() {
+            ui.label("Some pictures are missing.");
+            self.downloads.controls(ui);
+            ui.separator();
         }
+    }
+
+    fn settings_page(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Settings");
+        if ui.button("Import from the game").clicked() {
+            self.import_game(None);
+        }
+        if !self.import_error.is_empty() {
+            ui.label(&self.import_error);
+        }
+        self.downloads.controls(ui);
+        if ui.button("Open picture folder").clicked() {
+            self.downloads.open_folder();
+        }
+    }
+
+    fn import_page(&mut self, ui: &mut egui::Ui) {
+        self.setup_prompt(ui);
+        ui.label("Drop a screenshot here, or press Ctrl+V.");
         ui.label(&self.status);
         let Ok(data) = &mut self.data else { return };
         let Some(pending) = &mut self.pending else {
@@ -333,21 +386,30 @@ impl App {
                         (Page::Umas, Texture::NavUmas, "Umas"),
                         (Page::Cards, Texture::NavCards, "Cards"),
                     ] {
-                        let texture = self.textures.get(ui.ctx(), icon);
-                        let image = egui::Image::new(&texture)
-                            .fit_to_exact_size([32.0, 32.0].into())
-                            .tint(ui.visuals().text_color());
-                        let button = egui::Button::image(image)
-                            .selected(self.page == page)
-                            .min_size([56.0, 48.0].into());
-                        if ui.add(button).on_hover_text(name).clicked() {
-                            self.page = page;
-                        }
+                        self.nav_button(ui, page, icon, name);
                         ui.small(name);
                         ui.add_space(8.0);
                     }
                 });
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    ui.add_space(8.0);
+                    ui.small("Settings");
+                    self.nav_button(ui, Page::Settings, Texture::NavSettings, "Settings");
+                });
             });
+    }
+
+    fn nav_button(&mut self, ui: &mut egui::Ui, page: Page, icon: Texture, name: &str) {
+        let texture = self.textures.get(ui.ctx(), icon);
+        let image = egui::Image::new(&texture)
+            .fit_to_exact_size([32.0, 32.0].into())
+            .tint(ui.visuals().text_color());
+        let button = egui::Button::image(image)
+            .selected(self.page == page)
+            .min_size([56.0, 48.0].into());
+        if ui.add(button).on_hover_text(name).clicked() {
+            self.page = page;
+        }
     }
 }
 
@@ -538,7 +600,6 @@ impl eframe::App for App {
         }
         self.sidebar(ui);
 
-        let mut import = false;
         egui::CentralPanel::default().show(ui, |ui| {
             if let Err(e) = &self.data {
                 ui.label(format!("Couldn't open your log: {e:#}"));
@@ -548,28 +609,17 @@ impl eframe::App for App {
                 Page::Import => self.import_page(ui),
                 Page::Umas => {
                     if let Ok(data) = &mut self.data {
-                        import = self.umas_page.show(
-                            ui,
-                            &mut data.umas,
-                            &mut self.downloads,
-                            &mut self.textures,
-                        );
+                        self.umas_page.show(ui, &mut data.umas, &mut self.textures);
                     }
                 }
                 Page::Cards => {
                     if let Ok(data) = &mut self.data {
-                        import = self.cards_page.show(
-                            ui,
-                            &mut data.cards,
-                            &mut self.downloads,
-                            &mut self.textures,
-                        );
+                        self.cards_page
+                            .show(ui, &mut data.cards, &mut self.textures);
                     }
                 }
+                Page::Settings => self.settings_page(ui),
             }
         });
-        if import {
-            self.import_game(None);
-        }
     }
 }

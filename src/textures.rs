@@ -49,6 +49,7 @@ textures! {
     NavImport => "nav_import.png",
     NavUmas => "nav_umas.png",
     NavCards => "nav_cards.png",
+    NavSettings => "nav_settings.png",
     StarFull => "star_full.png",
     StarEmpty => "star_empty.png",
 }
