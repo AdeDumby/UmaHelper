@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::roster::Uma;
+use crate::trainees::Uma;
 
 #[derive(Default)]
 pub struct Filter {
@@ -28,8 +28,6 @@ mod tests {
 
     fn uma(stars: u8, potential: Option<u8>) -> Uma {
         Uma {
-            id: 1,
-            name: String::new(),
             stars,
             potential,
             owned: true,

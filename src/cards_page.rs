@@ -3,9 +3,6 @@
 use std::{
     collections::{BTreeSet, HashMap, hash_map::Entry},
     path::Path,
-    sync::mpsc,
-    thread,
-    time::Duration,
 };
 
 use eframe::egui;
@@ -13,8 +10,10 @@ use eframe::egui;
 use crate::{
     art::{Art, Icon},
     card_tile,
-    cards::{self, Card, Cards, Kind, Owned},
+    cards::{Card, Cards, Kind, Owned},
+    download::Downloads,
     scroll::LeftScroll,
+    textures::{Texture, Textures},
 };
 
 /// Cards in a row of the grid.
@@ -23,21 +22,17 @@ const GAP: f32 = 8.0;
 /// Width of the scrollbar and the space beside it.
 const BAR_SPACE: f32 = 24.0;
 
-/// Progress of the picture download: a message, and whether it has finished.
-type Progress = (String, bool);
-
 #[derive(Default)]
 pub struct CardsPage {
     search: String,
     rarities: BTreeSet<u8>,
     kinds: BTreeSet<Kind>,
     owned_only: bool,
-    status: String,
+    pub status: String,
     /// Small copies for the grid.
     textures: HashMap<u32, egui::TextureHandle>,
     /// The selected card's full picture.
     large: Option<(u32, egui::TextureHandle)>,
-    download: Option<mpsc::Receiver<Progress>>,
     /// The card whose effects are shown.
     selected: Option<u32>,
     scroll: LeftScroll,
@@ -52,83 +47,20 @@ impl CardsPage {
         };
     }
 
-    fn start_download(&mut self, cards: &Cards, ctx: egui::Context) {
-        // The few icons first, then the cards.
-        let icons = Icon::all().map(|i| (i.url(), cards.art_dir().join(i.file_name())));
-        let pictures = cards
-            .released()
-            .map(|c| (cards::picture_url(c.id), cards.picture(c.id)));
-        let missing: Vec<_> = icons
-            .chain(pictures)
-            .filter(|(_, file)| !file.exists())
-            .collect();
-        let (send, receive) = mpsc::channel();
-        self.download = Some(receive);
-        thread::spawn(move || {
-            let total = missing.len();
-            let (mut failed, mut in_a_row) = (0, 0);
-            let mut last_error = String::new();
-            for (n, (url, file)) in missing.into_iter().enumerate() {
-                match cards::download_picture(&url, &file) {
-                    Ok(()) => in_a_row = 0,
-                    Err(e) => {
-                        failed += 1;
-                        in_a_row += 1;
-                        last_error = format!("{e:#}");
-                    }
-                }
-                // The wiki is run by fans: give up early, and never hurry.
-                if in_a_row >= 5 {
-                    break;
-                }
-                let _ = send.send((format!("Downloading {} of {total}", n + 1), false));
-                ctx.request_repaint();
-                thread::sleep(Duration::from_millis(500));
-            }
-            let message = if failed == 0 {
-                format!("Downloaded {total} pictures.")
-            } else {
-                format!("{failed} pictures failed, the last with: {last_error}")
-            };
-            let _ = send.send((message, true));
-            ctx.request_repaint();
-        });
-    }
-
-    pub fn show(&mut self, ui: &mut egui::Ui, cards: &mut Cards) {
-        if let Some(receive) = &self.download {
-            while let Ok((message, done)) = receive.try_recv() {
-                self.status = message;
-                // Show pictures as they arrive.
-                self.large = None;
-                if done {
-                    self.download = None;
-                    break;
-                }
-            }
-        }
-
+    /// Returns true if the player asked to import from the game.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        cards: &mut Cards,
+        downloads: &mut Downloads,
+        textures: &mut Textures,
+    ) -> bool {
         self.details(ui, cards);
         ui.heading(format!("{} cards owned", cards.owned.len()));
-        ui.horizontal(|ui| {
-            if ui.button("Import from the game").clicked() {
-                match cards::default_database() {
-                    Some(path) => self.import(cards, &path),
-                    None => {
-                        self.status =
-                            "Game database not found. Drop master.mdb on this window.".into()
-                    }
-                }
-            }
-            if !cards.all.is_empty() {
-                if self.download.is_some() {
-                    ui.spinner();
-                } else if ui.button("Download pictures from umamusu.wiki").clicked() {
-                    self.start_download(cards, ui.ctx().clone());
-                }
-            }
-        });
-        ui.label(&self.status);
+        let import = downloads.toolbar(ui);
+        if !self.status.is_empty() {
+            ui.label(&self.status);
+        }
 
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search a name"));
@@ -171,16 +103,24 @@ impl CardsPage {
             for row in range {
                 ui.horizontal(|ui| {
                     for card in listed.iter().skip(row * ACROSS).take(ACROSS) {
-                        self.tile(ui, width, cards, card);
+                        self.tile(ui, width, cards, textures, card);
                     }
                 });
             }
         });
         self.scroll = scroll;
+        import
     }
 
     /// Click to select, double-click to mark as owned or not.
-    fn tile(&mut self, ui: &mut egui::Ui, width: f32, cards: &mut Cards, card: &Card) {
+    fn tile(
+        &mut self,
+        ui: &mut egui::Ui,
+        width: f32,
+        cards: &mut Cards,
+        textures: &mut Textures,
+        card: &Card,
+    ) {
         let picture = self.thumbnail(ui.ctx(), cards, card.id);
         let owned = cards.owned.get(&card.id).copied();
         let selected = self.selected == Some(card.id);
@@ -189,6 +129,8 @@ impl CardsPage {
             card: picture.as_ref(),
             rarity: icon(Icon::Rarity(card.rarity)),
             kind: icon(Icon::Type(card.kind)),
+            diamond_full: textures.get(ui.ctx(), Texture::LimitBreakFull),
+            diamond_empty: textures.get(ui.ctx(), Texture::LimitBreakEmpty),
         };
         let response = card_tile::show(ui, width, card, owned, &art, selected);
         if response.clicked() {

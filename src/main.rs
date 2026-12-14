@@ -6,12 +6,15 @@ mod art;
 mod card_tile;
 mod cards;
 mod cards_page;
+mod download;
 mod filter;
 mod reader;
-mod roster;
 mod scroll;
 mod store;
 mod templates;
+mod textures;
+mod trainees;
+mod umas_page;
 
 use anyhow::Context;
 

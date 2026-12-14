@@ -1,7 +1,7 @@
 //! One card drawn the way the game lays it out: frame by rarity, rarity at the
 //! top left, type at the top right, limit break and level along the bottom.
 //! Frame, badge and icon are the game's once downloaded; until then they are
-//! drawn here. The limit break diamonds are always drawn here.
+//! drawn here. The limit break diamonds are in `assets/textures`.
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Mesh, Painter, Rect, Response, Sense, Shape, Stroke, StrokeKind,
@@ -26,6 +26,8 @@ pub struct Pictures<'a> {
     pub card: Option<&'a egui::TextureHandle>,
     pub rarity: Option<egui::TextureHandle>,
     pub kind: Option<egui::TextureHandle>,
+    pub diamond_full: egui::TextureHandle,
+    pub diamond_empty: egui::TextureHandle,
 }
 
 pub fn show(
@@ -115,7 +117,7 @@ pub fn show(
     }
 
     if let Some(owned) = owned {
-        bottom_band(&painter, inner, owned);
+        bottom_band(&painter, inner, owned, pictures);
     }
     if selected {
         let outline = Stroke::new(3.0, Color32::from_rgb(120, 220, 60));
@@ -189,22 +191,29 @@ fn frame(painter: &Painter, rect: Rect, rarity: u8) {
 }
 
 /// Four diamonds for the limit break, then the level.
-fn bottom_band(painter: &Painter, inner: Rect, owned: Owned) {
+fn bottom_band(painter: &Painter, inner: Rect, owned: Owned, pictures: &Pictures) {
     let width = inner.width();
     let height = width * 0.14;
     let band = Rect::from_min_max(pos2(inner.left(), inner.bottom() - height), inner.max);
     painter.rect_filled(band, 0.0, Color32::from_white_alpha(215));
     let step = width * 0.118;
+    // The diamond pictures are 60 by 76.
+    let size = vec2(step, step * 76.0 / 60.0);
     for n in 0..4u8 {
         let centre = pos2(
             band.left() + 1.0 + step * (f32::from(n) + 0.5),
             band.center().y,
         );
-        diamond(
+        let texture = if n < owned.limit_break {
+            &pictures.diamond_full
+        } else {
+            &pictures.diamond_empty
+        };
+        image(
             painter,
-            centre,
-            vec2(step * 0.5, height * 0.55),
-            n < owned.limit_break,
+            texture,
+            Rect::from_center_size(centre, size),
+            Color32::WHITE,
         );
     }
     let font = FontId::proportional((width * 0.14).clamp(10.0, 24.0));
@@ -220,45 +229,4 @@ fn bottom_band(painter: &Painter, inner: Rect, owned: Owned) {
         font,
         brown,
     );
-}
-
-/// A cut gem: white rim, then four facets.
-fn diamond(painter: &Painter, centre: egui::Pos2, half: egui::Vec2, filled: bool) {
-    let corners = |scale: f32| {
-        [
-            centre + vec2(0.0, -half.y * scale),
-            centre + vec2(half.x * scale, 0.0),
-            centre + vec2(0.0, half.y * scale),
-            centre + vec2(-half.x * scale, 0.0),
-        ]
-    };
-    let shape = |points: &[egui::Pos2], color| {
-        painter.add(Shape::convex_polygon(points.to_vec(), color, Stroke::NONE));
-    };
-    let edge = if filled {
-        Color32::from_rgb(40, 130, 160)
-    } else {
-        Color32::from_rgb(120, 120, 124)
-    };
-    shape(&corners(1.08), edge);
-    shape(&corners(0.93), Color32::WHITE);
-    let [top, right, bottom, left] = corners(0.72);
-    let facets = if filled {
-        [
-            (top, left, Color32::from_rgb(150, 240, 245)),
-            (top, right, Color32::from_rgb(60, 205, 230)),
-            (bottom, left, Color32::from_rgb(40, 190, 220)),
-            (bottom, right, Color32::from_rgb(20, 150, 200)),
-        ]
-    } else {
-        [
-            (top, left, Color32::from_gray(185)),
-            (top, right, Color32::from_gray(165)),
-            (bottom, left, Color32::from_gray(160)),
-            (bottom, right, Color32::from_gray(145)),
-        ]
-    };
-    for (a, b, color) in facets {
-        shape(&[centre, a, b], color);
-    }
 }

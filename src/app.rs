@@ -1,18 +1,21 @@
 //! The window: import a screenshot, check what was read, save it.
 
-use std::{collections::BTreeSet, path::Path};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use eframe::egui;
 use image::{RgbImage, RgbaImage};
 
 use crate::{
-    cards::Cards,
+    art::Icon,
+    cards::{self, Cards},
     cards_page::CardsPage,
-    filter::Filter,
-    reader::{self, Tile},
-    roster::{Confirmed, Roster},
+    download::{Downloads, Wanted},
+    reader,
     store::{ScreenKind, Store},
+    textures::{Texture, Textures},
+    trainees::{self, Trainees, Uma},
+    umas_page::UmasPage,
 };
 
 /// Fewer tiles than this and the screenshot isn't taken for an Uma list.
@@ -20,15 +23,14 @@ const MIN_TILES: usize = 3;
 
 struct Data {
     store: Store,
-    roster: Roster,
+    umas: Trainees,
     cards: Cards,
 }
 
 /// One tile under review.
 struct Row {
-    tile: Tile,
+    /// The Uma she was recognised as, or chosen by the player.
     id: Option<u32>,
-    name: String,
     stars: u8,
     potential: u8,
     owned: bool,
@@ -41,7 +43,7 @@ struct Pending {
     rows: Vec<Row>,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Page {
     Import,
     Umas,
@@ -54,21 +56,36 @@ pub struct App {
     pending: Option<Pending>,
     kind: ScreenKind,
     status: String,
-    portraits: Vec<(u32, egui::TextureHandle)>,
-    filter: Filter,
+    downloads: Downloads,
+    textures: Textures,
+    umas_page: UmasPage,
     cards_page: CardsPage,
+}
+
+/// Every picture the app would like to have.
+fn wanted(data: &Data) -> Vec<Wanted> {
+    let cards = &data.cards;
+    let umas = &data.umas;
+    let icons = Icon::all().map(|i| (i.url(), cards.art_dir().join(i.file_name())));
+    let portraits = umas
+        .released()
+        .map(|t| (trainees::picture_url(t.id), umas.picture(t.id)));
+    let pictures = cards
+        .released()
+        .map(|c| (cards::picture_url(c.id), cards.picture(c.id)));
+    // Nothing is wanted before the first import.
+    if cards.all.is_empty() && umas.all.is_empty() {
+        return Vec::new();
+    }
+    icons.chain(portraits).chain(pictures).collect()
 }
 
 impl App {
     pub fn new(dir: &Path) -> Self {
         let data = Store::open(dir).and_then(|store| {
-            let roster = Roster::open(dir)?;
+            let umas = Trainees::open(dir)?;
             let cards = Cards::open(dir)?;
-            Ok(Data {
-                store,
-                roster,
-                cards,
-            })
+            Ok(Data { store, umas, cards })
         });
         Self {
             data,
@@ -76,10 +93,29 @@ impl App {
             pending: None,
             kind: ScreenKind::UmaList,
             status: String::new(),
-            portraits: Vec::new(),
-            filter: Filter::default(),
+            downloads: Downloads::new(dir),
+            textures: Textures::default(),
+            umas_page: UmasPage::default(),
             cards_page: CardsPage::default(),
         }
+    }
+
+    /// Reads the cards and Umas out of the game's database.
+    fn import_game(&mut self, database: Option<&Path>) {
+        let Ok(data) = &mut self.data else { return };
+        let found = cards::default_database();
+        let Some(path) = database.or(found.as_deref()) else {
+            let message = "Game database not found. Drop master.mdb on this window.";
+            self.cards_page.status = message.into();
+            self.umas_page.status = message.into();
+            return;
+        };
+        self.cards_page.import(&mut data.cards, path);
+        self.umas_page.status = match data.umas.import(path) {
+            Ok(n) => format!("Imported {n} Umas."),
+            Err(e) => format!("{e:#}"),
+        };
+        self.downloads.look_again();
     }
 
     fn show_shot(&mut self, ctx: &egui::Context, loaded: Result<RgbaImage>) {
@@ -96,26 +132,26 @@ impl App {
         let texture = ctx.load_texture("pending", pixels, Default::default());
 
         let mut tiles = reader::read_uma_list(&shot);
+        let matcher = data.umas.matcher();
         if tiles.len() < MIN_TILES {
             tiles.clear();
             self.status = "Not read automatically. Choose what it shows.".into();
         } else {
             self.kind = ScreenKind::UmaList;
             self.status = format!("Uma list: {} tiles read.", tiles.len());
+            if matcher.is_empty() {
+                self.status +=
+                    " To recognise who is who, import and download the pictures on My Umas first.";
+            }
         }
         let rows = tiles
             .into_iter()
-            .map(|tile| {
-                let known = Confirmed::new(&tile, &data.roster);
-                Row {
-                    id: known.id,
-                    name: known.name,
-                    stars: tile.stars,
-                    potential: tile.potential.unwrap_or(0),
-                    owned: tile.owned,
-                    texture: thumbnail(ctx, &tile.portrait),
-                    tile,
-                }
+            .map(|tile| Row {
+                id: matcher.find(&tile.face),
+                stars: tile.stars,
+                potential: tile.potential.unwrap_or(0),
+                owned: tile.owned,
+                texture: thumbnail(ctx, &tile.portrait),
             })
             .collect();
         self.pending = Some(Pending {
@@ -133,10 +169,8 @@ impl App {
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("mdb"))
             {
-                if let Ok(data) = &mut self.data {
-                    self.cards_page.import(&mut data.cards, &path);
-                    self.page = Page::Cards;
-                }
+                self.import_game(Some(&path));
+                self.page = Page::Cards;
                 return;
             }
             let loaded = image::open(&path)
@@ -182,19 +216,20 @@ impl App {
         });
 
         let review = self.kind == ScreenKind::UmaList && !pending.rows.is_empty();
+        let umas = &data.umas;
         egui::ScrollArea::vertical().show(ui, |ui| {
             if !review {
                 ui.add(egui::Image::new(&pending.texture).shrink_to_fit());
                 return;
             }
             egui::Grid::new("review").striped(true).show(ui, |ui| {
-                for title in ["", "Name", "Stars", "Potential", "Owned", "Change"] {
+                for title in ["", "Uma", "Stars", "Potential", "Owned", "Change"] {
                     ui.strong(title);
                 }
                 ui.end_row();
-                for row in &mut pending.rows {
+                for (n, row) in pending.rows.iter_mut().enumerate() {
                     ui.image(&row.texture);
-                    ui.text_edit_singleline(&mut row.name);
+                    choose_uma(ui, n, umas, &mut row.id);
                     ui.add(egui::DragValue::new(&mut row.stars).range(1..=5));
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut row.potential).range(0..=5));
@@ -203,35 +238,33 @@ impl App {
                         }
                     });
                     ui.checkbox(&mut row.owned, "");
-                    ui.label(change(&data.roster, row));
+                    ui.label(change(umas, row));
                     ui.end_row();
                 }
             });
         });
 
         if save {
-            let confirmed: Vec<_> = pending
-                .rows
-                .iter()
-                .filter(|_| review)
-                .map(|row| Confirmed {
-                    id: row.id,
-                    name: row.name.clone(),
-                    stars: row.stars,
-                    potential: (row.potential > 0).then_some(row.potential),
-                    owned: row.owned,
-                    portrait: &row.tile.portrait,
-                })
-                .collect();
+            let mut skipped = 0;
+            for row in pending.rows.iter().filter(|_| review) {
+                match row.id {
+                    Some(id) => {
+                        data.umas.mine.insert(id, reading(row));
+                    }
+                    None => skipped += 1,
+                }
+            }
             let saved = data
-                .roster
-                .apply(&confirmed)
+                .umas
+                .save_mine()
                 .and_then(|()| data.store.add(self.kind, &pending.shot));
             match saved {
                 Ok(()) => {
                     self.status = "Saved.".into();
+                    if skipped > 0 {
+                        self.status += &format!(" {skipped} without a name were left out.");
+                    }
                     self.pending = None;
-                    self.portraits.clear();
                 }
                 Err(e) => self.status = format!("Couldn't save: {e:#}"),
             }
@@ -241,86 +274,73 @@ impl App {
         }
     }
 
-    fn umas_page(&mut self, ui: &mut egui::Ui) {
-        let Ok(data) = &mut self.data else { return };
-        let owned = data.roster.umas.iter().filter(|u| u.owned).count();
-        ui.heading(format!("{owned} Umas owned"));
-        choices(ui, "Stars", &mut self.filter.stars);
-        choices(ui, "Potential", &mut self.filter.potential);
-        if self.filter.is_active() {
-            let shown = data
-                .roster
-                .umas
-                .iter()
-                .filter(|u| u.owned && self.filter.matches(u))
-                .count();
-            ui.horizontal(|ui| {
-                ui.label(format!("{shown} shown"));
-                if ui.button("Clear filters").clicked() {
-                    self.filter = Filter::default();
-                }
-            });
-        }
-        ui.separator();
-        ui.label(&self.status);
-        if self.portraits.len() != data.roster.umas.len() {
-            self.portraits = data
-                .roster
-                .umas
-                .iter()
-                .filter_map(|u| Some((u.id, thumbnail(ui.ctx(), data.roster.portrait(u.id)?))))
-                .collect();
-        }
-        let mut renamed = false;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Grid::new("umas").striped(true).show(ui, |ui| {
-                let filter = &self.filter;
-                let listed = data.roster.umas.iter_mut();
-                for uma in listed.filter(|u| u.owned && filter.matches(u)) {
-                    if let Some((_, texture)) = self.portraits.iter().find(|p| p.0 == uma.id) {
-                        ui.image(texture);
+    fn sidebar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("pages")
+            .exact_size(72.0)
+            .resizable(false)
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    for (page, icon, name) in [
+                        (Page::Import, Texture::NavImport, "Import"),
+                        (Page::Umas, Texture::NavUmas, "Umas"),
+                        (Page::Cards, Texture::NavCards, "Cards"),
+                    ] {
+                        let texture = self.textures.get(ui.ctx(), icon);
+                        let image = egui::Image::new(&texture)
+                            .fit_to_exact_size([32.0, 32.0].into())
+                            .tint(ui.visuals().text_color());
+                        let button = egui::Button::image(image)
+                            .selected(self.page == page)
+                            .min_size([56.0, 48.0].into());
+                        if ui.add(button).on_hover_text(name).clicked() {
+                            self.page = page;
+                        }
+                        ui.small(name);
+                        ui.add_space(8.0);
                     }
-                    renamed |= ui.text_edit_singleline(&mut uma.name).lost_focus();
-                    ui.label(format!("{} stars", uma.stars));
-                    ui.label(match uma.potential {
-                        Some(level) => format!("Potential {level}"),
-                        None => "Potential unknown".into(),
-                    });
-                    ui.end_row();
-                }
+                });
             });
-        });
-        if renamed && let Err(e) = data.roster.save() {
-            self.status = format!("Couldn't save: {e:#}");
-        }
     }
 }
 
-/// A row of on/off buttons for the values 1 to 5.
-fn choices(ui: &mut egui::Ui, label: &str, chosen: &mut BTreeSet<u8>) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        for value in 1..=5 {
-            let on = chosen.contains(&value);
-            if ui.selectable_label(on, value.to_string()).clicked() && !chosen.remove(&value) {
-                chosen.insert(value);
+/// A list of every Uma, to name a tile or to correct its name.
+fn choose_uma(ui: &mut egui::Ui, row: usize, umas: &Trainees, id: &mut Option<u32>) {
+    let label = |id: u32| {
+        umas.get(id)
+            .map(|t| format!("{} {}", t.name, t.title))
+            .unwrap_or_default()
+    };
+    egui::ComboBox::from_id_salt(("uma", row))
+        .width(300.0)
+        .selected_text(id.map_or_else(|| "Who is this?".to_owned(), label))
+        .show_ui(ui, |ui| {
+            for trainee in umas.released() {
+                ui.selectable_value(id, Some(trainee.id), label(trainee.id));
             }
-        }
-    });
+        });
 }
 
-/// What saving this row would do to the roster.
-fn change(roster: &Roster, row: &Row) -> String {
-    let Some(old) = row
-        .id
-        .and_then(|id| roster.umas.iter().find(|u| u.id == id))
-    else {
+fn reading(row: &Row) -> Uma {
+    Uma {
+        stars: row.stars,
+        potential: (row.potential > 0).then_some(row.potential),
+        owned: row.owned,
+    }
+}
+
+/// What saving this row would do to the profile.
+fn change(umas: &Trainees, row: &Row) -> String {
+    let Some(id) = row.id else {
+        return "Left out".into();
+    };
+    let new = reading(row);
+    let Some(old) = umas.mine.get(&id) else {
         return "New".into();
     };
     let mut changes = Vec::new();
-    if old.owned != row.owned {
+    if old.owned != new.owned {
         changes.push(
-            if row.owned {
+            if new.owned {
                 "now owned"
             } else {
                 "no longer owned"
@@ -328,10 +348,10 @@ fn change(roster: &Roster, row: &Row) -> String {
             .to_owned(),
         );
     }
-    if old.stars != row.stars {
-        changes.push(format!("stars {} to {}", old.stars, row.stars));
+    if old.stars != new.stars {
+        changes.push(format!("stars {} to {}", old.stars, new.stars));
     }
-    if old.potential.unwrap_or(0) != row.potential {
+    if old.potential != new.potential {
         let before = old.potential.unwrap_or(0);
         changes.push(format!("potential {before} to {}", row.potential));
     }
@@ -360,30 +380,12 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.take_input(&ctx);
+        if let Ok(data) = &self.data {
+            self.downloads.refresh(|| wanted(data));
+        }
+        self.sidebar(ui);
 
-        egui::Panel::left("pages")
-            .exact_size(72.0)
-            .resizable(false)
-            .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    for (page, icon, name) in [
-                        (Page::Import, "📥", "Import"),
-                        (Page::Umas, "🐎", "Umas"),
-                        (Page::Cards, "🎴", "Cards"),
-                    ] {
-                        let on = self.page == page;
-                        let icon = egui::RichText::new(icon).size(28.0);
-                        let button =
-                            egui::Button::selectable(on, icon).min_size([56.0, 48.0].into());
-                        if ui.add(button).on_hover_text(name).clicked() {
-                            self.page = page;
-                        }
-                        ui.small(name);
-                        ui.add_space(8.0);
-                    }
-                });
-            });
-
+        let mut import = false;
         egui::CentralPanel::default().show(ui, |ui| {
             if let Err(e) = &self.data {
                 ui.label(format!("Couldn't open your log: {e:#}"));
@@ -391,13 +393,25 @@ impl eframe::App for App {
             }
             match self.page {
                 Page::Import => self.import_page(ui),
-                Page::Umas => self.umas_page(ui),
+                Page::Umas => {
+                    if let Ok(data) = &mut self.data {
+                        import = self.umas_page.show(ui, &mut data.umas, &mut self.downloads);
+                    }
+                }
                 Page::Cards => {
                     if let Ok(data) = &mut self.data {
-                        self.cards_page.show(ui, &mut data.cards);
+                        import = self.cards_page.show(
+                            ui,
+                            &mut data.cards,
+                            &mut self.downloads,
+                            &mut self.textures,
+                        );
                     }
                 }
             }
         });
+        if import {
+            self.import_game(None);
+        }
     }
 }

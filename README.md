@@ -7,17 +7,21 @@ It never clicks, types in or otherwise touches the game.
 
 Drop or paste a screenshot.
 
-- **Uma list** is read automatically: stars, potential and whether you own each Uma.
-  Check the result, type each new Uma's name once, and save. She is recognised by her portrait
-  after that. Only fully visible tiles are read, so scroll and add more screenshots to cover the list.
-- **My Umas** can be filtered by stars and potential.
+- **Uma list** is read automatically: who each Uma is, her stars, potential and whether you own her.
+  Check the result and save. Only fully visible tiles are read, so scroll and add more screenshots to
+  cover the list. Recognition needs the portraits to have been imported and downloaded first.
+- **My Umas** shows every Uma in the game (from `master.mdb`), yours in colour. Filter by stars and
+  potential, search by name, or click one to correct her by hand.
 - **My cards** lists every support card, imported from the game's own `master.mdb`
   (read only; import again after game updates). Mark the ones you own and set their limit break and level.
   Click a card to see its picture and boosts, double-click to mark it as owned.
-  Card pictures, rarity badges and type icons can be downloaded from [umamusu.wiki](https://umamusu.wiki) to your PC. They are Cygames' art and are not part of this repository.
 - Other screens are saved with the type you choose.
 
-Data stays on your PC, under `%APPDATA%\UmaHelper\data`.
+Card pictures, Uma portraits, rarity badges and type icons are downloaded from
+[umamusu.wiki](https://umamusu.wiki), once each. They are Cygames' art and are not part of this repository.
+
+Data and downloaded pictures stay on your PC, under `%APPDATA%\UmaHelper\data`
+(**Open picture folder** in the app). Pictures built into the app are in [`assets/textures`](assets/textures).
 
 The reader was made from 16:10 PC screenshots of the Global version.
 

@@ -4,7 +4,6 @@
 use std::{
     collections::BTreeMap,
     fs,
-    io::Read,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -277,7 +276,7 @@ pub struct Cards {
     pub owned: BTreeMap<u32, Owned>,
 }
 
-fn load<T: DeserializeOwned + Default>(file: &Path) -> Result<T> {
+pub fn load<T: DeserializeOwned + Default>(file: &Path) -> Result<T> {
     if !file.exists() {
         return Ok(T::default());
     }
@@ -285,7 +284,7 @@ fn load<T: DeserializeOwned + Default>(file: &Path) -> Result<T> {
         .with_context(|| format!("can't read {}", file.display()))
 }
 
-fn save(file: &Path, value: &impl Serialize) -> Result<()> {
+pub fn save(file: &Path, value: &impl Serialize) -> Result<()> {
     let tmp = file.with_extension("tmp");
     fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;
     fs::rename(tmp, file)?;
@@ -337,27 +336,6 @@ impl Cards {
 
 pub fn picture_url(id: u32) -> String {
     format!("https://umamusu.wiki/w/thumb.php?f=Support_Card_{id}_Card.png&width=360")
-}
-
-/// Downloads one picture from umamusu.wiki, whose card file names use the same
-/// ids as the game. The pictures belong to Cygames: they are kept on this PC
-/// only.
-pub fn download_picture(url: &str, to: &Path) -> Result<()> {
-    let mut response = ureq::get(url)
-        .header("User-Agent", "UmaHelper (github.com/AdeDumby/UmaHelper)")
-        .call()?;
-    let mut bytes = Vec::new();
-    response
-        .body_mut()
-        .as_reader()
-        .take(5_000_000)
-        .read_to_end(&mut bytes)?;
-    // Don't keep an error page as if it were a picture.
-    image::load_from_memory(&bytes).context("that is not a picture")?;
-    let tmp = to.with_extension("tmp");
-    fs::write(&tmp, bytes)?;
-    fs::rename(tmp, to)?;
-    Ok(())
 }
 
 #[cfg(test)]

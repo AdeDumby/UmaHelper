@@ -5,7 +5,7 @@
 //! Each tile is found by its row of five stars; everything else is measured
 //! from there.
 
-use image::{RgbImage, RgbaImage, buffer::ConvertBuffer, imageops};
+use image::{GrayImage, RgbImage, RgbaImage, buffer::ConvertBuffer, imageops};
 
 use crate::templates::{DIGIT_HEIGHT, DIGIT_WIDTH, DIGITS, LVL, LVL_HEIGHT, LVL_WIDTH};
 
@@ -20,7 +20,7 @@ const DIGIT_AT: (i32, i32) = (28, 2);
 /// Star centres, relative to the middle of the tile.
 const STARS: [i32; 5] = [-43, -21, 0, 21, 42];
 
-/// Size of the portrait thumbnail kept for recognising an Uma again.
+/// Size of the portrait thumbnail kept shown while checking a screenshot.
 pub const PORTRAIT_WIDTH: u32 = 50;
 pub const PORTRAIT_HEIGHT: u32 = 42;
 
@@ -32,6 +32,8 @@ pub struct Tile {
     /// Grayed-out tiles are Umas you don't have.
     pub owned: bool,
     pub portrait: RgbImage,
+    /// Gray, half size: where the face is, with a little room around it.
+    pub face: GrayImage,
 }
 
 /// Returns the tiles that are fully visible, top to bottom, left to right.
@@ -246,7 +248,10 @@ fn tile(image: &RgbImage, x: i32, y: i32) -> Option<Tile> {
         .max()?;
     let first_star = pixel(image, x + STARS[0], y);
     let portrait = imageops::crop_imm(image, (x - 50) as u32, (y - 128) as u32, 100, 84);
+    let face = imageops::crop_imm(image, (x - 51).max(0) as u32, (y - 133) as u32, 100, 76);
+    let face: GrayImage = face.to_image().convert();
     Some(Tile {
+        face: imageops::resize(&face, 50, 38, imageops::FilterType::Triangle),
         stars,
         potential: potential(image, x, y),
         owned: first_star[0] > 205,
@@ -340,37 +345,40 @@ mod tests {
 
     /// Reads the screenshots again at a smaller size, as from another window:
     /// each tile must be recognised as itself and as no other.
+    /// Every tile of real screenshots must be recognised, and as the same Uma
+    /// at other screen sizes. The portraits are Cygames' and not in the
+    /// repository: they are the ones the app downloads.
     #[test]
-    #[ignore = "needs local screenshots"]
-    fn real_screenshots_are_recognised_again() {
+    #[ignore = "needs local screenshots, portraits and the game's database"]
+    fn real_screenshots_are_recognised() {
         let paths = std::env::var("UMAHELPER_SHOTS").unwrap();
+        let portraits = std::env::var("UMAHELPER_PORTRAITS").unwrap();
+        let database = std::env::var("UMAHELPER_MDB").unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let mut roster = crate::roster::Roster::open(dir.path()).unwrap();
+        let mut umas = crate::trainees::Trainees::open(dir.path()).unwrap();
+        umas.import(std::path::Path::new(&database)).unwrap();
+        for trainee in &umas.all {
+            let file = std::path::Path::new(&portraits).join(format!("{}.png", trainee.id));
+            if file.exists() {
+                std::fs::copy(file, umas.picture(trainee.id)).unwrap();
+            }
+        }
+        let matcher = umas.matcher();
         for path in paths.split(',') {
             let shot = image::open(path).unwrap().into_rgba8();
-            let tiles = read_uma_list(&shot);
-            let rows: Vec<_> = tiles
+            let ids: Vec<_> = read_uma_list(&shot)
                 .iter()
-                .map(|t| crate::roster::Confirmed::new(t, &roster))
+                .map(|t| matcher.find(&t.face))
                 .collect();
-            assert!(rows.iter().all(|r| r.id.is_none()), "two Umas look alike");
-            roster.apply(&rows).unwrap();
-
-            for (width, height) in [(1920, 1200), (1680, 1050), (1440, 900), (1280, 800)] {
-                let filter = imageops::FilterType::CatmullRom;
-                let small = imageops::resize(&shot, width, height, filter);
-                let again = read_uma_list(&small);
-                assert_eq!(again.len(), tiles.len(), "at width {width}");
-                for (before, after) in tiles.iter().zip(&again) {
-                    assert_eq!(
-                        (before.stars, before.potential, before.owned),
-                        (after.stars, after.potential, after.owned),
-                        "at width {width}"
-                    );
-                    let found = roster.find(&after.portrait).expect("not recognised");
-                    let own = roster.portrait(found.id).unwrap();
-                    assert_eq!(own, &before.portrait, "taken for another Uma");
-                }
+            println!("{path}: {ids:?}");
+            assert!(ids.iter().all(Option::is_some), "not all recognised");
+            for (w, h) in [(1920, 1200), (1680, 1050), (1440, 900), (1280, 800)] {
+                let small = imageops::resize(&shot, w, h, imageops::FilterType::Triangle);
+                let again: Vec<_> = read_uma_list(&small)
+                    .iter()
+                    .map(|t| matcher.find(&t.face))
+                    .collect();
+                assert_eq!(again, ids, "{path} at {w}x{h}");
             }
         }
     }
