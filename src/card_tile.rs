@@ -1,6 +1,7 @@
 //! One card drawn the way the game lays it out: frame by rarity, rarity at the
 //! top left, type at the top right, limit break and level along the bottom.
-//! The badges are drawn here, not copied from the game.
+//! Frame, badge and icon are the game's once downloaded; until then they are
+//! drawn here. The limit break diamonds are always drawn here.
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Mesh, Painter, Rect, Response, Sense, Shape, Stroke, StrokeKind,
@@ -11,15 +12,28 @@ use crate::cards::{Card, Kind, Owned};
 
 const FRAME: f32 = 4.0;
 
-/// Height of a tile for each unit of width, as for the card pictures.
-pub const ASPECT: f32 = 4.0 / 3.0;
+/// The wiki's framed pictures are 360 by 480 with see-through margins; these
+/// are the edges of the card inside one.
+const PICTURE: [f32; 2] = [360.0, 480.0];
+const BODY_MIN: [f32; 2] = [10.0, 5.0];
+const BODY_MAX: [f32; 2] = [351.0, 467.0];
+
+/// Height of a tile for each unit of width, as for the cards.
+pub const ASPECT: f32 = (BODY_MAX[1] - BODY_MIN[1]) / (BODY_MAX[0] - BODY_MIN[0]);
+
+/// Whatever has been downloaded for one tile.
+pub struct Pictures<'a> {
+    pub card: Option<&'a egui::TextureHandle>,
+    pub rarity: Option<egui::TextureHandle>,
+    pub kind: Option<egui::TextureHandle>,
+}
 
 pub fn show(
     ui: &mut Ui,
     width: f32,
     card: &Card,
     owned: Option<Owned>,
-    picture: Option<&egui::TextureHandle>,
+    pictures: &Pictures,
     selected: bool,
 ) -> Response {
     let size = vec2(width, width * ASPECT);
@@ -27,15 +41,18 @@ pub fn show(
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let painter = ui.painter_at(rect.expand(3.0));
-    frame(&painter, rect, card.rarity);
+    // Cards you don't have are grayed out, like Umas.
+    let tint = if owned.is_some() {
+        Color32::WHITE
+    } else {
+        Color32::from_gray(105)
+    };
+    let painter = ui.painter_at(rect.expand(6.0));
     let inner = rect.shrink(FRAME);
-    match picture {
-        Some(texture) => {
-            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            painter.image(texture.id(), inner, uv, Color32::WHITE);
-        }
+    match pictures.card {
+        Some(texture) => image(&painter, texture, around(rect), tint),
         None => {
+            frame(&painter, rect, card.rarity);
             painter.rect_filled(inner, 2.0, Color32::from_rgb(58, 62, 80));
             let font = FontId::proportional(13.0);
             let name = painter.layout(
@@ -46,36 +63,77 @@ pub fn show(
             );
             let at = inner.center() - name.size() / 2.0;
             painter.galley(at, name, Color32::WHITE);
+            if owned.is_none() {
+                painter.rect_filled(rect, 6.0, Color32::from_black_alpha(150));
+            }
         }
     }
-    if owned.is_none() {
-        // Grayed out, like Umas you don't have.
-        painter.rect_filled(rect, 4.0, Color32::from_black_alpha(150));
+
+    let side = width * 0.23;
+    match &pictures.rarity {
+        Some(texture) => {
+            let at = rect.min + vec2(width * 0.025, -width * 0.015);
+            image(
+                &painter,
+                texture,
+                Rect::from_min_size(at, vec2(side, side)),
+                tint,
+            );
+        }
+        None => {
+            let (label, color) = match card.rarity {
+                3 => ("SSR", Color32::from_rgb(128, 92, 214)),
+                2 => ("SR", Color32::from_rgb(184, 134, 20)),
+                _ => ("R", Color32::from_rgb(110, 114, 132)),
+            };
+            let at = Rect::from_min_size(rect.min + vec2(2.0, 2.0), vec2(34.0, 19.0));
+            badge(&painter, at, color, label);
+        }
     }
 
-    let (label, color) = match card.rarity {
-        3 => ("SSR", Color32::from_rgb(128, 92, 214)),
-        2 => ("SR", Color32::from_rgb(184, 134, 20)),
-        _ => ("R", Color32::from_rgb(110, 114, 132)),
-    };
-    let rarity = Rect::from_min_size(rect.min + vec2(2.0, 2.0), vec2(34.0, 19.0));
-    badge(&painter, rarity, color, label);
-
-    let (label, color) = type_badge(card.kind);
-    let kind = Rect::from_min_size(
-        pos2(rect.right() - 30.0, rect.top() + 2.0),
-        vec2(28.0, 26.0),
-    );
-    badge(&painter, kind, color, label);
+    let side = width * 0.2;
+    match &pictures.kind {
+        Some(texture) => {
+            let at = pos2(rect.right() - side, rect.top());
+            image(
+                &painter,
+                texture,
+                Rect::from_min_size(at, vec2(side, side)),
+                tint,
+            );
+        }
+        None => {
+            let (label, color) = type_badge(card.kind);
+            let at = pos2(rect.right() - 30.0, rect.top() + 2.0);
+            badge(
+                &painter,
+                Rect::from_min_size(at, vec2(28.0, 26.0)),
+                color,
+                label,
+            );
+        }
+    }
 
     if let Some(owned) = owned {
         bottom_band(&painter, inner, owned);
     }
     if selected {
         let outline = Stroke::new(3.0, Color32::from_rgb(120, 220, 60));
-        painter.rect_stroke(rect, 6.0, outline, StrokeKind::Outside);
+        painter.rect_stroke(rect, width * 0.09, outline, StrokeKind::Outside);
     }
     response
+}
+
+/// Where to draw a framed picture so that its card fills `rect`.
+fn around(rect: Rect) -> Rect {
+    let scale = rect.width() / (BODY_MAX[0] - BODY_MIN[0]);
+    let min = rect.min - vec2(BODY_MIN[0], BODY_MIN[1]) * scale;
+    Rect::from_min_size(min, vec2(PICTURE[0], PICTURE[1]) * scale)
+}
+
+fn image(painter: &Painter, texture: &egui::TextureHandle, at: Rect, tint: Color32) {
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    painter.image(texture.id(), at, uv, tint);
 }
 
 pub fn type_badge(kind: Kind) -> (&'static str, Color32) {
@@ -132,34 +190,75 @@ fn frame(painter: &Painter, rect: Rect, rarity: u8) {
 
 /// Four diamonds for the limit break, then the level.
 fn bottom_band(painter: &Painter, inner: Rect, owned: Owned) {
-    let band = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 20.0), inner.max);
-    painter.rect_filled(band, 0.0, Color32::from_white_alpha(225));
-    let step = (band.width() * 0.12).min(14.0);
+    let width = inner.width();
+    let height = width * 0.14;
+    let band = Rect::from_min_max(pos2(inner.left(), inner.bottom() - height), inner.max);
+    painter.rect_filled(band, 0.0, Color32::from_white_alpha(215));
+    let step = width * 0.118;
     for n in 0..4u8 {
         let centre = pos2(
-            band.left() + 3.0 + step / 2.0 + f32::from(n) * step,
+            band.left() + 1.0 + step * (f32::from(n) + 0.5),
             band.center().y,
         );
-        let fill = if n < owned.limit_break {
-            Color32::from_rgb(40, 190, 230)
-        } else {
-            Color32::from_rgb(180, 180, 190)
-        };
-        let (w, h) = (step * 0.45, 7.0);
-        let points = vec![
-            centre + vec2(0.0, -h),
-            centre + vec2(w, 0.0),
-            centre + vec2(0.0, h),
-            centre + vec2(-w, 0.0),
-        ];
-        painter.add(Shape::convex_polygon(points, fill, Stroke::NONE));
+        diamond(
+            painter,
+            centre,
+            vec2(step * 0.5, height * 0.55),
+            n < owned.limit_break,
+        );
     }
-    let font = FontId::proportional((band.width() * 0.12).clamp(11.0, 15.0));
+    let font = FontId::proportional((width * 0.14).clamp(10.0, 24.0));
+    let at = pos2(band.right() - 3.0, band.center().y);
+    let brown = Color32::from_rgb(132, 72, 24);
+    let text = format!("Lvl {}", owned.level);
+    // Drawn twice, slightly apart, to make it bold.
+    painter.text(at, Align2::RIGHT_CENTER, &text, font.clone(), brown);
     painter.text(
-        pos2(band.right() - 3.0, band.center().y),
+        at - vec2(0.6, 0.0),
         Align2::RIGHT_CENTER,
-        format!("Lvl {}", owned.level),
+        &text,
         font,
-        Color32::from_rgb(90, 60, 40),
+        brown,
     );
+}
+
+/// A cut gem: white rim, then four facets.
+fn diamond(painter: &Painter, centre: egui::Pos2, half: egui::Vec2, filled: bool) {
+    let corners = |scale: f32| {
+        [
+            centre + vec2(0.0, -half.y * scale),
+            centre + vec2(half.x * scale, 0.0),
+            centre + vec2(0.0, half.y * scale),
+            centre + vec2(-half.x * scale, 0.0),
+        ]
+    };
+    let shape = |points: &[egui::Pos2], color| {
+        painter.add(Shape::convex_polygon(points.to_vec(), color, Stroke::NONE));
+    };
+    let edge = if filled {
+        Color32::from_rgb(40, 130, 160)
+    } else {
+        Color32::from_rgb(120, 120, 124)
+    };
+    shape(&corners(1.08), edge);
+    shape(&corners(0.93), Color32::WHITE);
+    let [top, right, bottom, left] = corners(0.72);
+    let facets = if filled {
+        [
+            (top, left, Color32::from_rgb(150, 240, 245)),
+            (top, right, Color32::from_rgb(60, 205, 230)),
+            (bottom, left, Color32::from_rgb(40, 190, 220)),
+            (bottom, right, Color32::from_rgb(20, 150, 200)),
+        ]
+    } else {
+        [
+            (top, left, Color32::from_gray(185)),
+            (top, right, Color32::from_gray(165)),
+            (bottom, left, Color32::from_gray(160)),
+            (bottom, right, Color32::from_gray(145)),
+        ]
+    };
+    for (a, b, color) in facets {
+        shape(&[centre, a, b], color);
+    }
 }

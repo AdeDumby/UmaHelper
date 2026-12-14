@@ -13,7 +13,7 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Hash, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Kind {
     Speed,
     Stamina,
@@ -295,6 +295,7 @@ fn save(file: &Path, value: &impl Serialize) -> Result<()> {
 impl Cards {
     pub fn open(dir: &Path) -> Result<Self> {
         fs::create_dir_all(dir.join("pictures"))?;
+        fs::create_dir_all(dir.join("art"))?;
         Ok(Self {
             dir: dir.to_owned(),
             all: load(&dir.join("cards.json"))?,
@@ -324,17 +325,25 @@ impl Cards {
         self.all.iter().filter(move |c| c.released <= now)
     }
 
+    /// The picture with the game's frame around it.
     pub fn picture(&self, id: u32) -> PathBuf {
-        self.dir.join("pictures").join(format!("{id}-360.png"))
+        self.dir.join("pictures").join(format!("{id}-card.png"))
+    }
+
+    pub fn art_dir(&self) -> PathBuf {
+        self.dir.join("art")
     }
 }
 
-/// Downloads one card picture from umamusu.wiki, whose file names use the same
+pub fn picture_url(id: u32) -> String {
+    format!("https://umamusu.wiki/w/thumb.php?f=Support_Card_{id}_Card.png&width=360")
+}
+
+/// Downloads one picture from umamusu.wiki, whose card file names use the same
 /// ids as the game. The pictures belong to Cygames: they are kept on this PC
 /// only.
-pub fn download_picture(id: u32, to: &Path) -> Result<()> {
-    let url = format!("https://umamusu.wiki/w/thumb.php?f=Support_Card_{id}.png&width=360");
-    let mut response = ureq::get(&url)
+pub fn download_picture(url: &str, to: &Path) -> Result<()> {
+    let mut response = ureq::get(url)
         .header("User-Agent", "UmaHelper (github.com/AdeDumby/UmaHelper)")
         .call()?;
     let mut bytes = Vec::new();

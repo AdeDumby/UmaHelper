@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod art;
 mod card_tile;
 mod cards;
 mod cards_page;

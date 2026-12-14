@@ -11,6 +11,7 @@ use std::{
 use eframe::egui;
 
 use crate::{
+    art::{Art, Icon},
     card_tile,
     cards::{self, Card, Cards, Kind, Owned},
     scroll::LeftScroll,
@@ -40,6 +41,7 @@ pub struct CardsPage {
     /// The card whose effects are shown.
     selected: Option<u32>,
     scroll: LeftScroll,
+    art: Art,
 }
 
 impl CardsPage {
@@ -51,9 +53,13 @@ impl CardsPage {
     }
 
     fn start_download(&mut self, cards: &Cards, ctx: egui::Context) {
-        let missing: Vec<_> = cards
+        // The few icons first, then the cards.
+        let icons = Icon::all().map(|i| (i.url(), cards.art_dir().join(i.file_name())));
+        let pictures = cards
             .released()
-            .map(|c| (c.id, cards.picture(c.id)))
+            .map(|c| (cards::picture_url(c.id), cards.picture(c.id)));
+        let missing: Vec<_> = icons
+            .chain(pictures)
             .filter(|(_, file)| !file.exists())
             .collect();
         let (send, receive) = mpsc::channel();
@@ -62,8 +68,8 @@ impl CardsPage {
             let total = missing.len();
             let (mut failed, mut in_a_row) = (0, 0);
             let mut last_error = String::new();
-            for (n, (id, file)) in missing.into_iter().enumerate() {
-                match cards::download_picture(id, &file) {
+            for (n, (url, file)) in missing.into_iter().enumerate() {
+                match cards::download_picture(&url, &file) {
                     Ok(()) => in_a_row = 0,
                     Err(e) => {
                         failed += 1;
@@ -129,12 +135,15 @@ impl CardsPage {
             ui.checkbox(&mut self.owned_only, "Owned only");
         });
         ui.horizontal_wrapped(|ui| {
+            let dir = cards.art_dir();
             for (rarity, label) in [(3, "SSR"), (2, "SR"), (1, "R")] {
-                toggle(ui, &mut self.rarities, rarity, label);
+                let icon = self.art.get(ui.ctx(), dir.clone(), Icon::Rarity(rarity));
+                icon_toggle(ui, &mut self.rarities, rarity, label, icon);
             }
             ui.separator();
             for kind in Kind::ALL {
-                toggle(ui, &mut self.kinds, kind, &format!("{kind:?}"));
+                let icon = self.art.get(ui.ctx(), dir.clone(), Icon::Type(kind));
+                icon_toggle(ui, &mut self.kinds, kind, &format!("{kind:?}"), icon);
             }
         });
         ui.separator();
@@ -175,7 +184,13 @@ impl CardsPage {
         let picture = self.thumbnail(ui.ctx(), cards, card.id);
         let owned = cards.owned.get(&card.id).copied();
         let selected = self.selected == Some(card.id);
-        let response = card_tile::show(ui, width, card, owned, picture.as_ref(), selected);
+        let mut icon = |icon| self.art.get(ui.ctx(), cards.art_dir(), icon);
+        let art = card_tile::Pictures {
+            card: picture.as_ref(),
+            rarity: icon(Icon::Rarity(card.rarity)),
+            kind: icon(Icon::Type(card.kind)),
+        };
+        let response = card_tile::show(ui, width, card, owned, &art, selected);
         if response.clicked() {
             self.selected = Some(card.id);
         }
@@ -272,7 +287,7 @@ impl CardsPage {
         id: u32,
     ) -> Option<egui::TextureHandle> {
         if let Entry::Vacant(entry) = self.textures.entry(id) {
-            entry.insert(load(ctx, cards, id, Some((180, 240)))?);
+            entry.insert(load(ctx, cards, id, Some((360, 480)))?);
         }
         self.textures.get(&id).cloned()
     }
@@ -338,10 +353,25 @@ fn amount(value: i32, percent: bool) -> String {
     }
 }
 
-/// An on/off button for one value of a filter.
-fn toggle<T: Ord + Copy>(ui: &mut egui::Ui, chosen: &mut BTreeSet<T>, value: T, label: &str) {
+/// An on/off button for one value of a filter: the game's icon once it has
+/// been downloaded, its name until then.
+fn icon_toggle<T: Ord + Copy>(
+    ui: &mut egui::Ui,
+    chosen: &mut BTreeSet<T>,
+    value: T,
+    name: &str,
+    icon: Option<egui::TextureHandle>,
+) {
     let on = chosen.contains(&value);
-    if ui.selectable_label(on, label).clicked() && !chosen.remove(&value) {
+    let response = match icon {
+        Some(icon) => {
+            let image = egui::Image::new(&icon).fit_to_exact_size([26.0, 26.0].into());
+            ui.add(egui::Button::image(image).selected(on))
+                .on_hover_text(name)
+        }
+        None => ui.selectable_label(on, name),
+    };
+    if response.clicked() && !chosen.remove(&value) {
         chosen.insert(value);
     }
 }

@@ -14,8 +14,7 @@ Drop or paste a screenshot.
 - **My cards** lists every support card, imported from the game's own `master.mdb`
   (read only; import again after game updates). Mark the ones you own and set their limit break and level.
   Click a card to see its picture and boosts, double-click to mark it as owned.
-  Card pictures can be downloaded from [umamusu.wiki](https://umamusu.wiki) to your PC.
-  They belong to Cygames and are not part of this repository.
+  Card pictures, rarity badges and type icons can be downloaded from [umamusu.wiki](https://umamusu.wiki) to your PC. They are Cygames' art and are not part of this repository.
 - Other screens are saved with the type you choose.
 
 Data stays on your PC, under `%APPDATA%\UmaHelper\data`.

@@ -1,0 +1,83 @@
+//! The game's rarity badges and type icons, downloaded from umamusu.wiki to
+//! this PC like the card pictures. They belong to Cygames, so they are not
+//! part of the program.
+
+use std::{collections::HashMap, path::PathBuf};
+
+use eframe::egui;
+
+use crate::cards::Kind;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Icon {
+    Rarity(u8),
+    Type(Kind),
+}
+
+impl Icon {
+    pub fn all() -> impl Iterator<Item = Self> {
+        let rarities = [1, 2, 3].map(Self::Rarity);
+        rarities.into_iter().chain(Kind::ALL.map(Self::Type))
+    }
+
+    /// Where the wiki keeps the file.
+    fn path(self) -> &'static str {
+        match self {
+            Self::Rarity(3) => "7/7a/Support_Rarity_SSR_Badge.png",
+            Self::Rarity(2) => "8/87/Support_Rarity_SR_Badge.png",
+            Self::Rarity(_) => "a/a2/Support_Rarity_R_Badge.png",
+            Self::Type(Kind::Speed) => "0/00/Support_Type_Speed.png",
+            Self::Type(Kind::Stamina) => "7/74/Support_Type_Stamina.png",
+            Self::Type(Kind::Power) => "3/32/Support_Type_Power.png",
+            Self::Type(Kind::Guts) => "9/93/Support_Type_Guts.png",
+            Self::Type(Kind::Wit) => "9/9a/Support_Type_Wit.png",
+            Self::Type(Kind::Pal) => "e/e4/Support_Type_Pal.png",
+            Self::Type(Kind::Group) => "8/83/Support_Type_Group.png",
+        }
+    }
+
+    pub fn url(self) -> String {
+        format!("https://umamusu.wiki/w/images/{}", self.path())
+    }
+
+    pub fn file_name(self) -> &'static str {
+        &self.path()["0/00/".len()..]
+    }
+}
+
+#[derive(Default)]
+pub struct Art {
+    textures: HashMap<Icon, egui::TextureHandle>,
+}
+
+impl Art {
+    /// `None` until the icon has been downloaded.
+    pub fn get(
+        &mut self,
+        ctx: &egui::Context,
+        dir: PathBuf,
+        icon: Icon,
+    ) -> Option<egui::TextureHandle> {
+        if let Some(texture) = self.textures.get(&icon) {
+            return Some(texture.clone());
+        }
+        let image = image::open(dir.join(icon.file_name())).ok()?.into_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+        let texture = ctx.load_texture(icon.file_name(), pixels, egui::TextureOptions::LINEAR);
+        self.textures.insert(icon, texture.clone());
+        Some(texture)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_has_its_own_file() {
+        let names: std::collections::HashSet<_> = Icon::all().map(Icon::file_name).collect();
+        assert_eq!(names.len(), 10);
+        assert!(names.iter().all(|n| n.starts_with("Support_")));
+    }
+}
