@@ -8,15 +8,26 @@ use crate::{
     art::{Art, Icon},
     card_tile,
     cards::{Card, Cards, Kind, Owned},
+    events,
     scroll::LeftScroll,
+    skills,
     textures::{Texture, Textures},
 };
 
-/// A row takes as many cards as fit at this width, then they stretch to fill it.
+/// A row takes as many cards as fit at this width (at the normal zoom), then
+/// they stretch to fill it.
 const MIN_TILE: f32 = 150.0;
 const GAP: f32 = 8.0;
 /// Width of the scrollbar and the space beside it.
 const BAR_SPACE: f32 = 24.0;
+
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+enum Tab {
+    #[default]
+    Boosts,
+    Skills,
+    Events,
+}
 
 #[derive(Default)]
 pub struct CardsPage {
@@ -24,6 +35,9 @@ pub struct CardsPage {
     rarities: BTreeSet<u8>,
     kinds: BTreeSet<Kind>,
     owned_only: bool,
+    /// Only owned cards below the level their limit break allows.
+    can_level: bool,
+    tab: Tab,
     pub status: String,
     /// Small copies for the grid.
     textures: HashMap<u32, egui::TextureHandle>,
@@ -36,7 +50,13 @@ pub struct CardsPage {
 }
 
 impl CardsPage {
-    pub fn show(&mut self, ui: &mut egui::Ui, cards: &mut Cards, textures: &mut Textures) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        cards: &mut Cards,
+        textures: &mut Textures,
+        zoom: f32,
+    ) {
         self.details(ui, cards);
         ui.heading(format!("{} cards owned", cards.owned.len()));
         if !self.status.is_empty() {
@@ -46,6 +66,7 @@ impl CardsPage {
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search a name"));
             ui.checkbox(&mut self.owned_only, "Owned only");
+            ui.checkbox(&mut self.can_level, "Can level up");
         });
         ui.horizontal_wrapped(|ui| {
             let dir = cards.art_dir();
@@ -67,6 +88,7 @@ impl CardsPage {
             .filter(|c| self.rarities.is_empty() || self.rarities.contains(&c.rarity))
             .filter(|c| self.kinds.is_empty() || self.kinds.contains(&c.kind))
             .filter(|c| !self.owned_only || cards.owned.contains_key(&c.id))
+            .filter(|c| !self.can_level || can_level(c, cards.owned.get(&c.id)))
             .filter(|c| {
                 let name = format!("{} {}", c.character, c.title).to_lowercase();
                 name.contains(&search)
@@ -74,7 +96,7 @@ impl CardsPage {
             .cloned()
             .collect();
 
-        let (across, width) = columns(ui.available_width() - BAR_SPACE);
+        let (across, width) = columns(ui.available_width() - BAR_SPACE, MIN_TILE * zoom);
         let rows = listed.len().div_ceil(across);
         // Taken out while the tiles borrow the rest of the page.
         let mut scroll = std::mem::take(&mut self.scroll);
@@ -147,7 +169,16 @@ impl CardsPage {
                 ui.separator();
                 let level = self.level_controls(ui, cards, &card);
                 ui.separator();
-                boosts(ui, &card, level);
+                ui.horizontal(|ui| {
+                    for tab in [Tab::Boosts, Tab::Skills, Tab::Events] {
+                        ui.selectable_value(&mut self.tab, tab, format!("{tab:?}"));
+                    }
+                });
+                match self.tab {
+                    Tab::Boosts => boosts(ui, &card, level),
+                    Tab::Skills => card_skills(ui, cards, &card),
+                    Tab::Events => card_events(ui, cards, &card),
+                }
             });
     }
 
@@ -213,11 +244,90 @@ impl CardsPage {
     }
 }
 
+/// Whether an owned card is below its level cap.
+fn can_level(card: &Card, owned: Option<&Owned>) -> bool {
+    owned.is_some_and(|o| o.level < card.level_cap(o.limit_break))
+}
+
+fn card_skills(ui: &mut egui::Ui, cards: &Cards, card: &Card) {
+    if card.hints.is_empty() && card.events.is_empty() {
+        ui.label("None.");
+        return;
+    }
+    let mut from_events: Vec<u32> = card
+        .events
+        .iter()
+        .filter_map(|e| cards.choices.get(&e.id))
+        .flat_map(|e| &e.choices)
+        .flat_map(|c| events::skills_in(&c.effect))
+        .collect();
+    from_events.sort_unstable();
+    from_events.dedup();
+    egui::ScrollArea::vertical()
+        .id_salt(("skills", card.id))
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            for (title, list) in [
+                ("Training hints", &card.hints),
+                ("From events", &from_events),
+            ] {
+                if !list.is_empty() {
+                    ui.strong(title);
+                    ui.separator();
+                    for &id in list {
+                        skills::show(ui, &cards.skills, id, None, false);
+                    }
+                }
+            }
+        });
+}
+
+fn card_events(ui: &mut egui::Ui, cards: &Cards, card: &Card) {
+    if card.events.is_empty() {
+        ui.label("None.");
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt(("events", card.id))
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            for event in &card.events {
+                let title = if event.step > 0 {
+                    format!("{}  {}/{}", event.title, event.step, event.steps)
+                } else {
+                    event.title.clone()
+                };
+                egui::CollapsingHeader::new(title)
+                    .id_salt(event.id)
+                    .show(ui, |ui| event_choices(ui, cards, event.id));
+            }
+            ui.add_space(8.0);
+            ui.weak("Choices from umamusu.wiki, CC BY-SA.");
+        });
+}
+
+fn event_choices(ui: &mut egui::Ui, cards: &Cards, id: u32) {
+    let Some(info) = cards.choices.get(&id) else {
+        ui.weak("Choices not listed.");
+        return;
+    };
+    if !info.note.is_empty() {
+        ui.weak(events::readable(&info.note, &cards.skills));
+    }
+    for choice in &info.choices {
+        if !choice.text.is_empty() {
+            ui.strong(&choice.text);
+        }
+        ui.label(events::readable(&choice.effect, &cards.skills));
+        ui.add_space(4.0);
+    }
+}
+
 /// How many tiles go in a row this wide, and how wide each one is.
-fn columns(room: f32) -> (usize, f32) {
-    let across = ((room + GAP) / (MIN_TILE + GAP)).floor().max(1.0);
+fn columns(room: f32, min_tile: f32) -> (usize, f32) {
+    let across = ((room + GAP) / (min_tile + GAP)).floor().max(1.0);
     let width = (room + GAP) / across - GAP;
-    (across as usize, width.max(60.0))
+    (across as usize, width.max(40.0))
 }
 
 /// A card just ticked as owned.
@@ -237,9 +347,14 @@ fn load(
         image = image.thumbnail(width, height);
     }
     let image = image.into_rgba8();
+    // Smaller levels keep shrunk cards from shimmering.
+    let options = egui::TextureOptions {
+        mipmap_mode: Some(egui::TextureFilter::Linear),
+        ..egui::TextureOptions::LINEAR
+    };
     let size = [image.width() as usize, image.height() as usize];
     let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-    Some(ctx.load_texture("card", pixels, egui::TextureOptions::LINEAR))
+    Some(ctx.load_texture("card", pixels, options))
 }
 
 fn boosts(ui: &mut egui::Ui, card: &Card, level: u8) {
@@ -308,12 +423,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_card_can_level_up_until_its_limit_breaks_cap() {
+        let card = Card {
+            id: 30001,
+            character: String::new(),
+            title: String::new(),
+            rarity: 3,
+            kind: Kind::Speed,
+            released: 0,
+            effects: Vec::new(),
+            unique: None,
+            hints: Vec::new(),
+            events: Vec::new(),
+        };
+        let owned = |limit_break, level| Owned { limit_break, level };
+        assert!(can_level(&card, Some(&owned(0, 29))));
+        assert!(!can_level(&card, Some(&owned(0, 30))));
+        assert!(can_level(&card, Some(&owned(1, 30))));
+        assert!(!can_level(&card, None));
+    }
+
+    #[test]
     fn rows_fill_the_width() {
         for (room, expected) in [(800.0, 5), (1370.0, 8), (100.0, 1)] {
-            let (across, width) = columns(room);
+            let (across, width) = columns(room, MIN_TILE);
             assert_eq!(across, expected);
             let used = across as f32 * (width + GAP) - GAP;
             assert!((used - room).abs() < 0.01);
         }
+        assert_eq!(columns(1370.0, MIN_TILE * 0.5).0, 16);
     }
 }

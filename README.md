@@ -6,7 +6,7 @@ It never clicks, types in or otherwise touches the game.
 ## Now
 
 The **Import** page asks you to import the card and Uma lists from the game's `master.mdb` (read only)
-the first time and after game updates, then to download any missing pictures. Both are also under
+the first time and after game updates, then to download any missing pictures and card events. Both are also under
 **Settings**.
 
 Then drop or paste a screenshot.
@@ -20,11 +20,16 @@ Then drop or paste a screenshot.
 - **My Umas** shows every Uma in the game (from `master.mdb`), yours in colour and first. Sort by stars,
   potential or name, filter by stars and potential, search by name, or click one to correct her by hand.
 - **My cards** lists every support card. Mark the ones you own and set their limit break and level.
-  Click a card to see its picture and boosts, double-click to mark it as owned.
+  Click a card to see its picture, boosts, skills and training events, double-click to mark it as owned.
+  The size of the cards in the list is set in **Settings**.
+  **Can level up** shows the owned cards below their level cap.
+- Clicking an Uma also lists her unique skill, starting skills and what each potential level unlocks.
 - Other screens are saved with the type you choose.
 
 Card pictures, Uma portraits, rarity badges and type icons are downloaded from
 [umamusu.wiki](https://umamusu.wiki), once each. They are Cygames' art and are not part of this repository.
+What event choices give comes from the same wiki (CC BY-SA); skills and event titles come from your
+`master.mdb`.
 
 Data and downloaded pictures stay on your PC, under `%APPDATA%\UmaHelper\data`
 (**Settings**, **Open picture folder**). Pictures built into the app are in [`assets/textures`](assets/textures), the font in [`assets/fonts`](assets/fonts).

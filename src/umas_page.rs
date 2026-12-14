@@ -9,6 +9,7 @@ use eframe::egui::{
 use crate::{
     filter::{Aptitude, Filter, Sort},
     scroll::LeftScroll,
+    skills::{self as skill_list, Skills},
     textures::{Texture, Textures, game_font},
     trainees::{Aptitudes, GROUPS, Trainee, Trainees, Uma, grade},
 };
@@ -36,8 +37,14 @@ pub struct UmasPage {
 }
 
 impl UmasPage {
-    pub fn show(&mut self, ui: &mut egui::Ui, umas: &mut Trainees, textures: &mut Textures) {
-        self.details(ui, umas);
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        umas: &mut Trainees,
+        skills: &Skills,
+        textures: &mut Textures,
+    ) {
+        self.details(ui, umas, skills);
         let owned = umas.mine.values().filter(|u| u.owned).count();
         ui.heading(format!("{owned} Umas owned"));
         if !self.status.is_empty() {
@@ -171,7 +178,7 @@ impl UmasPage {
     }
 
     /// The right column, where what was read can be corrected by hand.
-    fn details(&mut self, ui: &mut egui::Ui, umas: &mut Trainees) {
+    fn details(&mut self, ui: &mut egui::Ui, umas: &mut Trainees, skills: &Skills) {
         let width = (ui.available_width() * 0.28).clamp(240.0, 340.0);
         egui::Panel::right("uma_details")
             .exact_size(width)
@@ -230,6 +237,8 @@ impl UmasPage {
                         self.status = format!("Couldn't save: {e:#}");
                     }
                 }
+                ui.separator();
+                uma_skills(ui, skills, &trainee, uma);
             });
     }
 
@@ -248,6 +257,31 @@ impl UmasPage {
         }
         self.textures.get(&id).cloned()
     }
+}
+
+/// Her unique skill, those she starts with, and those potential unlocks.
+fn uma_skills(ui: &mut egui::Ui, skills: &Skills, trainee: &Trainee, uma: Uma) {
+    let own = &trainee.skills;
+    // Without a known potential nothing is shown as locked.
+    let potential = uma.potential.filter(|_| uma.owned);
+    egui::ScrollArea::vertical()
+        .id_salt(("uma_skills", trainee.id))
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            ui.strong("Skills");
+            ui.add_space(4.0);
+            if let Some(id) = own.unique {
+                skill_list::show(ui, skills, id, Some("Unique"), false);
+            }
+            for &id in &own.innate {
+                skill_list::show(ui, skills, id, None, false);
+            }
+            for &(level, id) in &own.awakening {
+                let locked = potential.is_some_and(|p| p < level);
+                let tag = format!("Potential {level}");
+                skill_list::show(ui, skills, id, Some(&tag), locked);
+            }
+        });
 }
 
 fn aptitude_choices(ui: &mut egui::Ui, wanted: &mut Aptitude) {

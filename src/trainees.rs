@@ -10,7 +10,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use image::{GrayImage, RgbaImage, buffer::ConvertBuffer, imageops};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -35,8 +35,21 @@ pub struct Trainee {
     /// Missing in lists imported before aptitudes were kept.
     #[serde(default)]
     pub aptitudes: Option<Aptitudes>,
+    #[serde(default)]
+    pub skills: TraineeSkills,
     /// When she first appears in a scouting banner, in seconds since 1970.
     pub released: i64,
+}
+
+/// Her own skills, by id.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TraineeSkills {
+    /// As at her highest star count.
+    pub unique: Option<u32>,
+    /// Hers from the start.
+    pub innate: Vec<u32>,
+    /// The potential level that unlocks each, and the skill.
+    pub awakening: Vec<(u8, u32)>,
 }
 
 /// Grades from 1 (G) to 8 (S), in the order of `TRACKS`, `DISTANCES`, `STYLES`.
@@ -211,6 +224,7 @@ fn read_database(path: &Path) -> Result<Vec<Trainee>> {
             name: r.get(1)?,
             title: r.get(2)?,
             released: r.get(3)?,
+            skills: TraineeSkills::default(),
             aptitudes: Some(Aptitudes {
                 track: [r.get(4)?, r.get(5)?],
                 distance: [r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?],
@@ -218,7 +232,38 @@ fn read_database(path: &Path) -> Result<Vec<Trainee>> {
             }),
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut all: Vec<Trainee> = rows.collect::<rusqlite::Result<_>>()?;
+    for trainee in &mut all {
+        trainee.skills = read_skills(&db, trainee.id)?;
+    }
+    Ok(all)
+}
+
+fn read_skills(db: &Connection, id: u32) -> Result<TraineeSkills> {
+    let unique = db
+        .prepare_cached(
+            "select s.skill_id1 from card_rarity_data r join skill_set s on s.id = r.skill_set
+             where r.card_id = ?1 order by r.rarity desc limit 1",
+        )?
+        .query_row([id], |r| r.get(0))
+        .optional()?;
+    let mut skills = TraineeSkills {
+        unique,
+        ..Default::default()
+    };
+    let mut query = db.prepare_cached(
+        "select a.need_rank, a.skill_id from card_data c
+         join available_skill_set a on a.available_skill_set_id = c.available_skill_set_id
+         where c.id = ?1 order by a.need_rank, a.id",
+    )?;
+    let mut rows = query.query([id])?;
+    while let Some(r) = rows.next()? {
+        match r.get(0)? {
+            0 => skills.innate.push(r.get(1)?),
+            rank => skills.awakening.push((rank, r.get(1)?)),
+        }
+    }
+    Ok(skills)
 }
 
 #[cfg(test)]
@@ -261,5 +306,8 @@ mod tests {
             style: [1, 7, 7, 5],
         };
         assert_eq!(first.aptitudes, Some(expected));
+        assert_eq!(first.skills.innate, [200512, 201352, 200732]);
+        assert_eq!(first.skills.awakening.len(), 4);
+        assert!(first.skills.unique.is_some());
     }
 }

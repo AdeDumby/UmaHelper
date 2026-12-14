@@ -16,6 +16,7 @@ use crate::{
     cards_page::CardsPage,
     download::{Downloads, Wanted},
     reader,
+    settings::{self, Settings},
     store::{ScreenKind, Store},
     textures::{Texture, Textures},
     trainees::{self, Trainees, Uma},
@@ -84,9 +85,11 @@ enum Page {
 
 pub struct App {
     dir: PathBuf,
+    settings: Settings,
     /// True if the lists from the game are missing or out of date.
     needs_import: bool,
     import_error: String,
+    settings_error: String,
     data: Result<Data>,
     page: Page,
     pending: Option<Pending>,
@@ -123,6 +126,7 @@ fn needs_import(data: &Data, dir: &Path) -> bool {
     let ours = changed(&dir.join("cards.json"));
     data.cards.all.is_empty()
         || data.umas.all.is_empty()
+        || data.cards.skills.is_empty()
         || data.umas.all.iter().any(|t| t.aptitudes.is_none())
         || game.zip(ours).is_some_and(|(game, ours)| game > ours)
 }
@@ -137,8 +141,10 @@ impl App {
         let needs_import = data.as_ref().is_ok_and(|d| needs_import(d, dir));
         Self {
             dir: dir.to_owned(),
+            settings: Settings::open(dir),
             needs_import,
             import_error: String::new(),
+            settings_error: String::new(),
             data,
             page: Page::Import,
             pending: None,
@@ -279,7 +285,7 @@ impl App {
             }
             ui.separator();
         } else if self.downloads.is_needed() {
-            ui.label("Some pictures are missing.");
+            ui.label("Some pictures or card events are missing.");
             self.downloads.controls(ui);
             ui.separator();
         }
@@ -287,6 +293,28 @@ impl App {
 
     fn settings_page(&mut self, ui: &mut egui::Ui) {
         ui.heading("Settings");
+        ui.horizontal(|ui| {
+            ui.label("Card size in the list");
+            let zoom = &mut self.settings.preferences.card_zoom;
+            let slider = egui::Slider::new(zoom, settings::CARD_ZOOM)
+                .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
+                .custom_parser(|s| {
+                    let number = s.trim().trim_end_matches('%').parse::<f64>().ok()?;
+                    Some(number / 100.0)
+                });
+            let response = ui.add(slider);
+            // Saved once the handle is let go, not at every step of a drag.
+            if response.drag_stopped() || (response.changed() && !response.dragged()) {
+                self.settings_error = match self.settings.save() {
+                    Ok(()) => String::new(),
+                    Err(e) => format!("Couldn't save: {e:#}"),
+                };
+            }
+        });
+        if !self.settings_error.is_empty() {
+            ui.label(&self.settings_error);
+        }
+        ui.separator();
         if ui.button("Import from the game").clicked() {
             self.import_game(None);
         }
@@ -598,6 +626,11 @@ impl eframe::App for App {
         if let Ok(data) = &self.data {
             self.downloads.refresh(|| wanted(data));
         }
+        if self.downloads.take_finished()
+            && let Ok(data) = &mut self.data
+        {
+            data.cards.reload_choices();
+        }
         self.sidebar(ui);
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -605,17 +638,23 @@ impl eframe::App for App {
                 ui.label(format!("Couldn't open your log: {e:#}"));
                 return;
             }
+            let zoom = self.settings.preferences.card_zoom;
             match self.page {
                 Page::Import => self.import_page(ui),
                 Page::Umas => {
                     if let Ok(data) = &mut self.data {
-                        self.umas_page.show(ui, &mut data.umas, &mut self.textures);
+                        self.umas_page.show(
+                            ui,
+                            &mut data.umas,
+                            &data.cards.skills,
+                            &mut self.textures,
+                        );
                     }
                 }
                 Page::Cards => {
                     if let Ok(data) = &mut self.data {
                         self.cards_page
-                            .show(ui, &mut data.cards, &mut self.textures);
+                            .show(ui, &mut data.cards, &mut self.textures, zoom);
                     }
                 }
                 Page::Settings => self.settings_page(ui),

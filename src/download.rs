@@ -1,6 +1,6 @@
-//! Fetches the game's pictures from umamusu.wiki into the data folder, once
-//! each: a picture that is already on disk is never asked for again. They belong
-//! to Cygames, so they stay on this PC.
+//! Fetches the game's pictures and card events from umamusu.wiki into the data
+//! folder. A picture that is already on disk is never asked for again; events are
+//! fetched again after a new import. They stay on this PC.
 
 use std::{
     fs,
@@ -13,6 +13,8 @@ use std::{
 
 use anyhow::{Context, Result};
 use eframe::egui;
+
+use crate::{cards::save, events};
 
 /// A picture the app wants: where it is and where to keep it.
 pub type Wanted = (String, PathBuf);
@@ -27,6 +29,9 @@ enum Progress {
 pub struct Downloads {
     folder: PathBuf,
     missing: Vec<Wanted>,
+    events_missing: bool,
+    /// Set when a download ends, until the app has seen it.
+    finished: bool,
     looked: Option<Instant>,
     running: Option<mpsc::Receiver<Progress>>,
     done: f32,
@@ -38,6 +43,8 @@ impl Downloads {
         Self {
             folder: folder.to_owned(),
             missing: Vec::new(),
+            events_missing: false,
+            finished: false,
             looked: None,
             running: None,
             done: 0.0,
@@ -55,6 +62,7 @@ impl Downloads {
                         self.error = error;
                         self.running = None;
                         self.looked = None;
+                        self.finished = true;
                         break;
                     }
                 }
@@ -67,6 +75,14 @@ impl Downloads {
             let mut all = wanted();
             all.retain(|(_, file)| !file.exists());
             self.missing = all;
+            // Older than the card list means the game has had an update since.
+            let written = |name| {
+                let file = self.folder.join(name);
+                fs::metadata(file).and_then(|m| m.modified()).ok()
+            };
+            let events = written("events.json");
+            self.events_missing =
+                written("cards.json").is_some_and(|cards| events.is_none_or(|e| e < cards));
             self.looked = Some(Instant::now());
         }
     }
@@ -78,7 +94,12 @@ impl Downloads {
 
     /// True if there are pictures to fetch, or some are being fetched.
     pub fn is_needed(&self) -> bool {
-        self.running.is_some() || !self.missing.is_empty()
+        self.running.is_some() || !self.missing.is_empty() || self.events_missing
+    }
+
+    /// True once after each download.
+    pub fn take_finished(&mut self) -> bool {
+        std::mem::take(&mut self.finished)
     }
 
     /// The download button, or how far along the download is.
@@ -87,8 +108,8 @@ impl Downloads {
             ui.add(egui::ProgressBar::new(self.done).desired_width(240.0));
         } else if ui
             .add_enabled(
-                !self.missing.is_empty(),
-                egui::Button::new("Download pictures"),
+                !self.missing.is_empty() || self.events_missing,
+                egui::Button::new("Download pictures and events"),
             )
             .on_hover_text("from umamusu.wiki")
             .clicked()
@@ -110,12 +131,14 @@ impl Downloads {
         let missing = self.missing.clone();
         self.done = 0.0;
         self.error.clear();
+        let events = self.events_missing.then(|| self.folder.join("events.json"));
         let (send, receive) = mpsc::channel();
         self.running = Some(receive);
         thread::spawn(move || {
             let total = missing.len();
             let (mut failed, mut in_a_row) = (0, 0);
             let mut last_error = String::new();
+            let events_error = events.and_then(|file| fetch_events(&file).err());
             for (n, (url, file)) in missing.into_iter().enumerate() {
                 match fetch(&url, &file) {
                     Ok(()) => in_a_row = 0,
@@ -133,7 +156,9 @@ impl Downloads {
                 ctx.request_repaint();
                 thread::sleep(Duration::from_millis(500));
             }
-            let error = if failed == 0 {
+            let error = if let Some(e) = events_error {
+                format!("The card events didn't download: {e:#}")
+            } else if failed == 0 {
                 String::new()
             } else {
                 format!("Some pictures didn't download: {last_error}")
@@ -144,10 +169,21 @@ impl Downloads {
     }
 }
 
+const AGENT: &str = "UmaHelper (github.com/AdeDumby/UmaHelper)";
+
+fn fetch_events(to: &Path) -> Result<()> {
+    let events = events::fetch(|query| {
+        let mut response = ureq::get("https://umamusu.wiki/w/api.php")
+            .header("User-Agent", AGENT)
+            .query_pairs(query.iter().copied())
+            .call()?;
+        Ok(response.body_mut().read_to_vec()?)
+    })?;
+    save(to, &events)
+}
+
 fn fetch(url: &str, to: &Path) -> Result<()> {
-    let mut response = ureq::get(url)
-        .header("User-Agent", "UmaHelper (github.com/AdeDumby/UmaHelper)")
-        .call()?;
+    let mut response = ureq::get(url).header("User-Agent", AGENT).call()?;
     let bytes = response
         .body_mut()
         .with_config()

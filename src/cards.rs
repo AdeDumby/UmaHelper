@@ -1,7 +1,6 @@
 //! Every support card in the game, read from its `master.mdb`, and which of
 //! them the player owns. The database file is only ever read.
 
-use crate::{card_reader, trainees::Matcher};
 use std::{
     collections::BTreeMap,
     fs,
@@ -12,6 +11,13 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+use crate::{
+    card_reader,
+    events::Events,
+    skills::{self, Skills},
+    trainees::Matcher,
+};
 
 #[derive(Hash, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Kind {
@@ -132,6 +138,23 @@ pub struct Card {
     pub effects: Vec<Effect>,
     #[serde(default)]
     pub unique: Option<Unique>,
+    /// Skills it can give a hint for in training.
+    #[serde(default)]
+    pub hints: Vec<u32>,
+    #[serde(default)]
+    pub events: Vec<Event>,
+}
+
+/// A training event a card can bring.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Event {
+    /// The game's story id.
+    pub id: u32,
+    pub title: String,
+    /// Where it comes in the card's chain, and how long the chain is; 0 for a
+    /// random event shared by every card of the character.
+    pub step: u8,
+    pub steps: u8,
 }
 
 impl Card {
@@ -187,12 +210,51 @@ fn read_database(path: &Path) -> Result<Vec<Card>> {
             released,
             effects: Vec::new(),
             unique: None,
+            hints: Vec::new(),
+            events: Vec::new(),
         });
     }
     for card in &mut cards {
         read_effects(&db, card).with_context(|| format!("card {}", card.id))?;
+        read_training(&db, card).with_context(|| format!("card {}", card.id))?;
     }
     Ok(cards)
+}
+
+/// The hints and events a card brings to training.
+fn read_training(db: &Connection, card: &mut Card) -> Result<()> {
+    let mut hints = db.prepare_cached(
+        "select hint_value_1 from single_mode_hint_gain
+         where support_card_id = ?1 and hint_gain_type = 0 order by hint_group, id",
+    )?;
+    card.hints = hints
+        .query_map([card.id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+
+    // Category 181 titles events. A gallery flag of 2 marks the ones players
+    // see. The card's chain comes first, then the character's shared events.
+    let mut events = db.prepare_cached(
+        "select d.story_id, t.text,
+                case when d.support_card_id = ?1 then d.show_progress_1 else 0 end,
+                case when d.support_card_id = ?1 then d.show_progress_2 else 0 end
+         from single_mode_story_data d
+         join text_data t on t.category = 181 and t.\"index\" = d.story_id
+         where d.gallery_flag = 2
+           and (d.support_card_id = ?1
+                or (d.support_card_id = 0 and d.support_chara_id =
+                    (select chara_id from support_card_data where id = ?1)))
+         order by d.support_card_id = 0, d.story_id",
+    )?;
+    let rows = events.query_map([card.id], |r| {
+        Ok(Event {
+            id: r.get(0)?,
+            title: r.get(1)?,
+            step: r.get(2)?,
+            steps: r.get(3)?,
+        })
+    })?;
+    card.events = rows.collect::<rusqlite::Result<_>>()?;
+    Ok(())
 }
 
 /// Whether the game shows an effect type as a percentage.
@@ -275,6 +337,10 @@ pub struct Cards {
     pub all: Vec<Card>,
     /// The cards the player has, by card id.
     pub owned: BTreeMap<u32, Owned>,
+    /// Every skill, the Umas' too.
+    pub skills: Skills,
+    /// What the events' choices give, once downloaded.
+    pub choices: Events,
 }
 
 pub fn load<T: DeserializeOwned + Default>(file: &Path) -> Result<T> {
@@ -300,7 +366,15 @@ impl Cards {
             dir: dir.to_owned(),
             all: load(&dir.join("cards.json"))?,
             owned: load(&dir.join("owned_cards.json"))?,
+            skills: load(&dir.join("skills.json"))?,
+            // A damaged download is only a reason to fetch it again.
+            choices: load(&dir.join("events.json")).unwrap_or_default(),
         })
+    }
+
+    /// Call after the events have been downloaded.
+    pub fn reload_choices(&mut self) {
+        self.choices = load(&self.dir.join("events.json")).unwrap_or_default();
     }
 
     /// Replaces the card list with the one in the game's database.
@@ -308,6 +382,10 @@ impl Cards {
         let cards = read_database(database)
             .with_context(|| format!("can't import {}", database.display()))?;
         ensure!(!cards.is_empty(), "there are no cards in that database");
+        let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let skills = skills::read(&db)?;
+        save(&self.dir.join("skills.json"), &skills)?;
+        self.skills = skills;
         save(&self.dir.join("cards.json"), &cards)?;
         self.all = cards;
         Ok(self.all.len())
@@ -365,12 +443,26 @@ mod tests {
              create table text_data (category, \"index\", text);
              alter table support_card_data add column effect_table_id;
              alter table support_card_data add column unique_effect_id;
+             alter table support_card_data add column chara_id;
              create table support_card_effect_table
                (id, type, init, limit_lv5, limit_lv10, limit_lv15, limit_lv20, limit_lv25,
                 limit_lv30, limit_lv35, limit_lv40, limit_lv45, limit_lv50);
              create table support_card_unique_effect (id, lv, type_0, value_0, type_1, value_1);
-             insert into support_card_data values (30028, 3, 1, 101, 0, 1, 1);
-             insert into support_card_data values (30021, 3, 2, 0, 99999999999, 2, 2);
+             create table single_mode_hint_gain
+               (id, support_card_id, hint_group, hint_gain_type, hint_value_1);
+             create table single_mode_story_data
+               (story_id, support_card_id, support_chara_id, gallery_flag,
+                show_progress_1, show_progress_2);
+             create table skill_data (id, rarity);
+             insert into skill_data values (200512, 1);
+             insert into text_data values (47, 200512, 'Steadfast'), (48, 200512, 'Faster.');
+             insert into single_mode_hint_gain values (1, 30028, 1, 0, 200512), (2, 30028, 2, 1, 4);
+             insert into single_mode_story_data values (801001001, 0, 1001, 2, 0, 0),
+               (830028001, 30028, 0, 2, 1, 3), (830028009, 30028, 0, 0, 0, 0);
+             insert into text_data values (181, 801001001, 'Shared'), (181, 830028001, 'First'),
+               (181, 830028009, 'Unseen');
+             insert into support_card_data values (30028, 3, 1, 101, 0, 1, 1, 1001);
+             insert into support_card_data values (30021, 3, 2, 0, 99999999999, 2, 2, 9004);
              insert into support_card_effect_table
                values (1, 1, 10, -1, -1, -1, -1, 20, 20, -1, -1, 25, -1);
              insert into support_card_unique_effect values (1, 30, 8, 5, 101, 100);
@@ -405,6 +497,10 @@ mod tests {
         assert_eq!(card.effects[0].at(13), Some(15));
         assert_eq!(card.effects[0].at(50), Some(25));
         assert_eq!(card.level_cap(2), 40);
+        assert_eq!(card.hints, [200512]);
+        let events: Vec<_> = card.events.iter().map(|e| (&*e.title, e.step)).collect();
+        assert_eq!(events, [("First", 1), ("Shared", 0)]);
+        assert_eq!(cards.skills[&200512].name, "Steadfast");
         let unique = card.unique.as_ref().unwrap();
         assert_eq!(unique.bonuses, [("Training".to_owned(), 5, true)]);
     }
