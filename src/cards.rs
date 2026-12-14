@@ -453,8 +453,9 @@ mod tests {
              create table single_mode_story_data
                (story_id, support_card_id, support_chara_id, gallery_flag,
                 show_progress_1, show_progress_2);
-             create table skill_data (id, rarity);
-             insert into skill_data values (200512, 1);
+             create table skill_data
+               (id, rarity, precondition_1, condition_1, precondition_2, condition_2);
+             insert into skill_data values (200512, 1, '', 'running_style==2', '', '');
              insert into text_data values (47, 200512, 'Steadfast'), (48, 200512, 'Faster.');
              insert into single_mode_hint_gain values (1, 30028, 1, 0, 200512), (2, 30028, 2, 1, 4);
              insert into single_mode_story_data values (801001001, 0, 1001, 2, 0, 0),

@@ -8,12 +8,18 @@ use eframe::egui::{self, Color32};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::deck;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Skill {
     pub name: String,
     pub description: String,
     /// 1 is white, 2 gold, 3 and up unique.
     pub rarity: u8,
+    /// The races it can work in, as `deck::Build::mask` numbers them. `None`
+    /// in lists imported before this was kept.
+    #[serde(default)]
+    pub fits: Option<u32>,
 }
 
 pub type Skills = BTreeMap<u32, Skill>;
@@ -21,13 +27,18 @@ pub type Skills = BTreeMap<u32, Skill>;
 pub fn read(db: &Connection) -> Result<Skills> {
     // In `text_data`, category 47 names skills and 48 describes them.
     let mut query = db.prepare(
-        "select d.id, d.rarity, n.text, coalesce(t.text, '')
+        "select d.id, d.rarity, n.text, coalesce(t.text, ''),
+                d.precondition_1, d.condition_1, d.precondition_2, d.condition_2
          from skill_data d
          join text_data n on n.category = 47 and n.\"index\" = d.id
          left join text_data t on t.category = 48 and t.\"index\" = d.id",
     )?;
     let rows = query.query_map([], |r| {
+        let text = |n| r.get::<_, String>(n);
+        let first = (text(4)?, text(5)?);
+        let second = (text(6)?, text(7)?);
         let skill = Skill {
+            fits: Some(deck::fits(&[first, second])),
             rarity: r.get(1)?,
             name: r.get(2)?,
             description: r.get(3)?,

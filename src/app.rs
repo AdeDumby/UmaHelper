@@ -14,6 +14,7 @@ use crate::{
     card_reader,
     cards::{self, Cards, Owned},
     cards_page::CardsPage,
+    deck_page::DeckPage,
     download::{Downloads, Wanted},
     reader,
     settings::{self, Settings},
@@ -80,6 +81,7 @@ enum Page {
     Import,
     Umas,
     Cards,
+    Deck,
     Settings,
 }
 
@@ -99,6 +101,7 @@ pub struct App {
     textures: Textures,
     umas_page: UmasPage,
     cards_page: CardsPage,
+    deck_page: DeckPage,
 }
 
 /// Every picture the app would like to have.
@@ -127,6 +130,7 @@ fn needs_import(data: &Data, dir: &Path) -> bool {
     data.cards.all.is_empty()
         || data.umas.all.is_empty()
         || data.cards.skills.is_empty()
+        || data.cards.skills.values().any(|s| s.fits.is_none())
         || data
             .umas
             .all
@@ -158,6 +162,7 @@ impl App {
             textures: Textures::default(),
             umas_page: UmasPage::default(),
             cards_page: CardsPage::default(),
+            deck_page: DeckPage::new(dir),
         }
     }
 
@@ -417,6 +422,7 @@ impl App {
                         (Page::Import, Texture::NavImport, "Import"),
                         (Page::Umas, Texture::NavUmas, "Umas"),
                         (Page::Cards, Texture::NavCards, "Cards"),
+                        (Page::Deck, Texture::NavDeck, "Deck"),
                     ] {
                         self.nav_button(ui, page, icon, name);
                         ui.small(name);
@@ -666,6 +672,12 @@ impl eframe::App for App {
                             zoom,
                             &self.downloads.events_state(),
                         );
+                    }
+                }
+                Page::Deck => {
+                    if let Ok(data) = &mut self.data {
+                        self.deck_page
+                            .show(ui, &data.cards, &data.umas, &mut self.textures, zoom);
                     }
                 }
                 Page::Settings => self.settings_page(ui),

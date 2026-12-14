@@ -17,10 +17,10 @@ use crate::{
 
 /// A row takes as many cards as fit at this width (at the normal zoom), then
 /// they stretch to fill it.
-const MIN_TILE: f32 = 150.0;
-const GAP: f32 = 8.0;
+pub(crate) const MIN_TILE: f32 = 150.0;
+pub(crate) const GAP: f32 = 8.0;
 /// Width of the scrollbar and the space beside it.
-const BAR_SPACE: f32 = 24.0;
+pub(crate) const BAR_SPACE: f32 = 24.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 enum Tab {
@@ -443,7 +443,7 @@ fn event_choices(ui: &mut egui::Ui, cards: &Cards, id: u32) {
 }
 
 /// How many tiles go in a row this wide, and how wide each one is.
-fn columns(room: f32, min_tile: f32) -> (usize, f32) {
+pub(crate) fn columns(room: f32, min_tile: f32) -> (usize, f32) {
     let across = ((room + GAP) / (min_tile + GAP)).floor().max(1.0);
     let width = (room + GAP) / across - GAP;
     (across as usize, width.max(40.0))
@@ -455,7 +455,7 @@ const NEW: Owned = Owned {
     level: 1,
 };
 
-fn load(
+pub(crate) fn load(
     ctx: &egui::Context,
     cards: &Cards,
     id: u32,
@@ -506,7 +506,7 @@ fn boosts(ui: &mut egui::Ui, card: &Card, level: u8) {
         });
 }
 
-fn amount(value: i32, percent: bool) -> String {
+pub(crate) fn amount(value: i32, percent: bool) -> String {
     if percent {
         format!("{value}%")
     } else {
@@ -516,7 +516,7 @@ fn amount(value: i32, percent: bool) -> String {
 
 /// An on/off button for one value of a filter: the game's icon once it has
 /// been downloaded, its name until then.
-fn icon_toggle<T: Ord + Copy>(
+pub(crate) fn icon_toggle<T: Ord + Copy>(
     ui: &mut egui::Ui,
     chosen: &mut BTreeSet<T>,
     value: T,

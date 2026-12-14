@@ -168,6 +168,7 @@ mod tests {
         let last = &events[&830001003].choices[0];
         assert_eq!(skills_in(&last.effect).collect::<Vec<_>>(), [200511]);
         let skill = Skill {
+            fits: None,
             name: "In Body and Mind".into(),
             description: String::new(),
             rarity: 2,
