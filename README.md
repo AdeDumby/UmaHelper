@@ -35,6 +35,8 @@ Then drop or paste a screenshot.
   Bonus against the suggested 34%) and the skills they can give. One card you do not own can be added
   as borrowed, at full limit break. As in the game, no Uma can appear twice (group cards count everyone on them), and none of the
   trainee herself. Up to ten decks can be saved for each Uma, in the **Saved** tab.
+- **Train**, at the bottom of the sidebar, counts down the 50 minutes of an independent training and
+  has Windows ring an alarm at the end, even if the app is closed. **Settings** can test the alarm.
 - Other screens are saved with the type you choose.
 
 Card pictures, Uma portraits, rarity badges, type icons and grade letters are downloaded from

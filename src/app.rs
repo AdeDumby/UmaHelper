@@ -20,6 +20,7 @@ use crate::{
     settings::{self, Settings},
     store::{ScreenKind, Store},
     textures::{Texture, Textures},
+    timer::{self, Timer},
     trainees::{self, Trainees, Uma},
     umas_page::UmasPage,
 };
@@ -102,6 +103,8 @@ pub struct App {
     umas_page: UmasPage,
     cards_page: CardsPage,
     deck_page: DeckPage,
+    timer: Timer,
+    alarm_test: String,
 }
 
 /// Every picture the app would like to have.
@@ -172,6 +175,8 @@ impl App {
             umas_page: UmasPage::default(),
             cards_page: CardsPage::default(),
             deck_page: DeckPage::new(dir),
+            timer: Timer::new(dir),
+            alarm_test: String::new(),
         };
         // After an update of the app, read the game again without being asked.
         if stale && cards::default_database().is_some() {
@@ -348,6 +353,16 @@ impl App {
         if ui.button("Open picture folder").clicked() {
             self.downloads.open_folder();
         }
+        ui.separator();
+        if ui.button("Test the alarm (rings in 10 seconds)").clicked() {
+            self.alarm_test = match timer::test_alarm() {
+                Ok(()) => String::new(),
+                Err(e) => format!("{e:#}"),
+            };
+        }
+        if !self.alarm_test.is_empty() {
+            ui.label(&self.alarm_test);
+        }
     }
 
     fn import_page(&mut self, ui: &mut egui::Ui) {
@@ -447,6 +462,8 @@ impl App {
                     ui.add_space(8.0);
                     ui.small("Settings");
                     self.nav_button(ui, Page::Settings, Texture::NavSettings, "Settings");
+                    ui.add_space(16.0);
+                    self.timer.show(ui, &mut self.textures);
                 });
             });
     }

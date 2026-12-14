@@ -1,6 +1,7 @@
 // No console window behind the app on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod alarm;
 mod app;
 mod art;
 mod card_list;
@@ -20,6 +21,7 @@ mod skills;
 mod store;
 mod templates;
 mod textures;
+mod timer;
 mod trainees;
 mod umas_page;
 
