@@ -11,11 +11,16 @@ use std::{
 use eframe::egui;
 
 use crate::{
+    card_tile,
     cards::{self, Card, Cards, Kind, Owned},
     scroll::LeftScroll,
 };
 
-const ROW_HEIGHT: f32 = 72.0;
+/// Cards in a row of the grid.
+const ACROSS: usize = 5;
+const GAP: f32 = 8.0;
+/// Width of the scrollbar and the space beside it.
+const BAR_SPACE: f32 = 24.0;
 
 /// Progress of the picture download: a message, and whether it has finished.
 type Progress = (String, bool);
@@ -27,7 +32,10 @@ pub struct CardsPage {
     kinds: BTreeSet<Kind>,
     owned_only: bool,
     status: String,
+    /// Small copies for the grid.
     textures: HashMap<u32, egui::TextureHandle>,
+    /// The selected card's full picture.
+    large: Option<(u32, egui::TextureHandle)>,
     download: Option<mpsc::Receiver<Progress>>,
     /// The card whose effects are shown.
     selected: Option<u32>,
@@ -85,6 +93,8 @@ impl CardsPage {
         if let Some(receive) = &self.download {
             while let Ok((message, done)) = receive.try_recv() {
                 self.status = message;
+                // Show pictures as they arrive.
+                self.large = None;
                 if done {
                     self.download = None;
                     break;
@@ -142,146 +152,182 @@ impl CardsPage {
             .cloned()
             .collect();
 
-        let mut changed = false;
-        // Taken out while the rows borrow the rest of the page.
+        let width = (ui.available_width() - BAR_SPACE) / ACROSS as f32 - GAP;
+        let width = width.clamp(60.0, 180.0);
+        let rows = listed.len().div_ceil(ACROSS);
+        // Taken out while the tiles borrow the rest of the page.
         let mut scroll = std::mem::take(&mut self.scroll);
-        scroll.show_rows(ui, ROW_HEIGHT, listed.len(), |ui, range| {
-            for card in &listed[range] {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), ROW_HEIGHT),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| changed |= self.row(ui, cards, card),
-                );
+        ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+        scroll.show_rows(ui, width * card_tile::ASPECT, rows, |ui, range| {
+            for row in range {
+                ui.horizontal(|ui| {
+                    for card in listed.iter().skip(row * ACROSS).take(ACROSS) {
+                        self.tile(ui, width, cards, card);
+                    }
+                });
             }
         });
         self.scroll = scroll;
-        if changed && let Err(e) = cards.save_owned() {
+    }
+
+    /// Click to select, double-click to mark as owned or not.
+    fn tile(&mut self, ui: &mut egui::Ui, width: f32, cards: &mut Cards, card: &Card) {
+        let picture = self.thumbnail(ui.ctx(), cards, card.id);
+        let owned = cards.owned.get(&card.id).copied();
+        let selected = self.selected == Some(card.id);
+        let response = card_tile::show(ui, width, card, owned, picture.as_ref(), selected);
+        if response.clicked() {
+            self.selected = Some(card.id);
+        }
+        if response.double_clicked() {
+            self.set_owned(cards, card.id, owned.is_none().then_some(NEW));
+        }
+        response.on_hover_text(format!("{} {}", card.character, card.title));
+    }
+
+    fn set_owned(&mut self, cards: &mut Cards, id: u32, entry: Option<Owned>) {
+        match entry {
+            Some(entry) => cards.owned.insert(id, entry),
+            None => cards.owned.remove(&id),
+        };
+        if let Err(e) = cards.save_owned() {
             self.status = format!("Couldn't save: {e:#}");
         }
     }
 
-    /// The side panel with the selected card's effects at its level.
-    fn details(&mut self, ui: &mut egui::Ui, cards: &Cards) {
-        let selected = self.selected;
-        let Some(card) = cards.all.iter().find(|c| Some(c.id) == selected) else {
-            return;
-        };
-        let owned = cards.owned.get(&card.id);
+    /// The right column: picture, level and limit break, then boosts.
+    fn details(&mut self, ui: &mut egui::Ui, cards: &mut Cards) {
+        let width = (ui.available_width() * 0.32).clamp(260.0, 380.0);
         egui::Panel::right("card_details")
-            .default_size(280.0)
+            .exact_size(width)
+            .resizable(false)
             .show(ui, |ui| {
-                if ui.button("Close").clicked() {
-                    self.selected = None;
-                }
-                ui.heading(format!("{} {}", card.rarity_label(), card.character));
-                ui.label(&card.title);
-                let level = match owned {
-                    Some(o) => {
-                        ui.strong(format!("Level {}, limit break {}", o.level, o.limit_break));
-                        o.level
-                    }
-                    None => {
-                        let cap = card.level_cap(4);
-                        ui.strong(format!("Not owned: shown at level {cap}"));
-                        cap
-                    }
-                };
-                ui.separator();
-                if card.effects.is_empty() {
-                    ui.label("Import from the game again to see effects.");
+                let selected = self.selected;
+                let Some(card) = cards.all.iter().find(|c| Some(c.id) == selected).cloned() else {
+                    ui.label("Click a card to see it here.");
+                    ui.label("Double-click to mark it as owned.");
                     return;
-                }
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    egui::Grid::new("effects").striped(true).show(ui, |ui| {
-                        for effect in &card.effects {
-                            if let Some(value) = effect.at(level) {
-                                ui.label(&effect.name);
-                                ui.label(amount(value, effect.percent));
-                                ui.end_row();
-                            }
-                        }
-                    });
-                    if let Some(unique) = &card.unique {
-                        ui.separator();
-                        let locked = if level < unique.level { "locked, " } else { "" };
-                        ui.strong(format!("Unique ({locked}level {})", unique.level));
-                        ui.label(&unique.description);
-                        for (name, value, percent) in &unique.bonuses {
-                            ui.label(format!("{name} +{}", amount(*value, *percent)));
-                        }
-                    }
-                });
+                };
+                self.large_picture(ui, cards, &card);
+                ui.separator();
+                let level = self.level_controls(ui, cards, &card);
+                ui.separator();
+                boosts(ui, &card, level);
             });
     }
 
-    /// Returns whether ownership changed.
-    fn row(&mut self, ui: &mut egui::Ui, cards: &mut Cards, card: &Card) -> bool {
-        let mut entry = cards.owned.get(&card.id).copied();
-        let before = entry;
+    fn large_picture(&mut self, ui: &mut egui::Ui, cards: &Cards, card: &Card) {
+        if self.large.as_ref().is_none_or(|(id, _)| *id != card.id) {
+            self.large = load(ui.ctx(), cards, card.id, None).map(|t| (card.id, t));
+        }
+        let height = (ui.available_height() * 0.45).min(ui.available_width() * card_tile::ASPECT);
+        ui.vertical_centered(|ui| {
+            if let Some((id, texture)) = &self.large
+                && *id == card.id
+            {
+                let size = egui::vec2(height / card_tile::ASPECT, height);
+                ui.add(egui::Image::new(texture).fit_to_exact_size(size));
+            }
+            ui.strong(format!("{} {}", card.rarity_label(), card.character));
+            ui.label(&card.title);
+        });
+    }
 
+    /// Returns the level the boosts should be shown at.
+    fn level_controls(&mut self, ui: &mut egui::Ui, cards: &mut Cards, card: &Card) -> u8 {
+        let before = cards.owned.get(&card.id).copied();
+        let mut entry = before;
         let mut owned = entry.is_some();
-        if ui.checkbox(&mut owned, "").changed() {
-            entry = owned.then_some(Owned {
-                limit_break: 0,
-                level: 1,
+        if ui.checkbox(&mut owned, "I have this card").changed() {
+            entry = owned.then_some(NEW);
+        }
+        if let Some(entry) = &mut entry {
+            ui.horizontal(|ui| {
+                ui.label("Limit break");
+                for value in 0..=4 {
+                    ui.selectable_value(&mut entry.limit_break, value, value.to_string());
+                }
+            });
+            let cap = card.level_cap(entry.limit_break);
+            ui.horizontal(|ui| {
+                ui.label("Level");
+                ui.add(egui::DragValue::new(&mut entry.level).range(1..=cap));
+                entry.level = entry.level.min(cap);
+                if ui.button(format!("Max {cap}")).clicked() {
+                    entry.level = cap;
+                }
             });
         }
-        let size = egui::vec2(45.0, 60.0);
-        match self.picture(ui.ctx(), cards, card.id) {
-            Some(texture) => {
-                ui.add(egui::Image::new(&texture).fit_to_exact_size(size));
-            }
-            None => {
-                ui.allocate_space(size);
-            }
+        if entry != before {
+            self.set_owned(cards, card.id, entry);
         }
-        ui.vertical(|ui| {
-            let name = format!("{} {}", card.rarity_label(), card.character);
-            let selected = self.selected == Some(card.id);
-            if ui.selectable_label(selected, name).clicked() {
-                self.selected = Some(card.id);
-            }
-            let title = format!("{:?} {}", card.kind, card.title);
-            ui.add(egui::Label::new(title).truncate());
-            if let Some(entry) = &mut entry {
-                ui.horizontal(|ui| {
-                    ui.label("Limit break");
-                    for value in 0..=4 {
-                        ui.selectable_value(&mut entry.limit_break, value, value.to_string());
-                    }
-                    let cap = card.level_cap(entry.limit_break);
-                    ui.label("Level");
-                    ui.add(egui::DragValue::new(&mut entry.level).range(1..=cap));
-                    entry.level = entry.level.min(cap);
-                    if ui.button(format!("Max {cap}")).clicked() {
-                        entry.level = cap;
-                    }
-                });
-            }
-        });
-
-        match entry {
-            Some(entry) => cards.owned.insert(card.id, entry),
-            None => cards.owned.remove(&card.id),
-        };
-        before != entry
+        entry.map_or_else(|| card.level_cap(4), |e| e.level)
     }
 
     /// Loaded when first shown.
-    fn picture(
+    fn thumbnail(
         &mut self,
         ctx: &egui::Context,
         cards: &Cards,
         id: u32,
     ) -> Option<egui::TextureHandle> {
         if let Entry::Vacant(entry) = self.textures.entry(id) {
-            let image = image::open(cards.picture(id)).ok()?.into_rgba8();
-            let size = [image.width() as usize, image.height() as usize];
-            let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-            entry.insert(ctx.load_texture("card", pixels, egui::TextureOptions::LINEAR));
+            entry.insert(load(ctx, cards, id, Some((180, 240)))?);
         }
         self.textures.get(&id).cloned()
     }
+}
+
+/// A card just ticked as owned.
+const NEW: Owned = Owned {
+    limit_break: 0,
+    level: 1,
+};
+
+fn load(
+    ctx: &egui::Context,
+    cards: &Cards,
+    id: u32,
+    shrink_to: Option<(u32, u32)>,
+) -> Option<egui::TextureHandle> {
+    let mut image = image::open(cards.picture(id)).ok()?;
+    if let Some((width, height)) = shrink_to {
+        image = image.thumbnail(width, height);
+    }
+    let image = image.into_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+    Some(ctx.load_texture("card", pixels, egui::TextureOptions::LINEAR))
+}
+
+fn boosts(ui: &mut egui::Ui, card: &Card, level: u8) {
+    ui.strong(format!("Boosts at level {level}"));
+    if card.effects.is_empty() {
+        ui.label("Import from the game again to see them.");
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            egui::Grid::new("effects").striped(true).show(ui, |ui| {
+                for effect in &card.effects {
+                    if let Some(value) = effect.at(level) {
+                        ui.label(&effect.name);
+                        ui.label(amount(value, effect.percent));
+                        ui.end_row();
+                    }
+                }
+            });
+            if let Some(unique) = &card.unique {
+                ui.separator();
+                let locked = if level < unique.level { "locked, " } else { "" };
+                ui.strong(format!("Unique ({locked}level {})", unique.level));
+                ui.label(&unique.description);
+                for (name, value, percent) in &unique.bonuses {
+                    ui.label(format!("{name} +{}", amount(*value, *percent)));
+                }
+            }
+        });
 }
 
 fn amount(value: i32, percent: bool) -> String {

@@ -12,8 +12,8 @@ Drop or paste a screenshot.
   after that. Only fully visible tiles are read, so scroll and add more screenshots to cover the list.
 - **My Umas** can be filtered by stars and potential.
 - **My cards** lists every support card, imported from the game's own `master.mdb`
-  (read only; import again after game updates). Tick the ones you own and set their limit break and level.
-  Click a name to see its effects at that level.
+  (read only; import again after game updates). Mark the ones you own and set their limit break and level.
+  Click a card to see its picture and boosts, double-click to mark it as owned.
   Card pictures can be downloaded from [umamusu.wiki](https://umamusu.wiki) to your PC.
   They belong to Cygames and are not part of this repository.
 - Other screens are saved with the type you choose.

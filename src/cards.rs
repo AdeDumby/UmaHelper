@@ -325,7 +325,7 @@ impl Cards {
     }
 
     pub fn picture(&self, id: u32) -> PathBuf {
-        self.dir.join("pictures").join(format!("{id}.png"))
+        self.dir.join("pictures").join(format!("{id}-360.png"))
     }
 }
 
@@ -333,7 +333,7 @@ impl Cards {
 /// ids as the game. The pictures belong to Cygames: they are kept on this PC
 /// only.
 pub fn download_picture(id: u32, to: &Path) -> Result<()> {
-    let url = format!("https://umamusu.wiki/w/thumb.php?f=Support_Card_{id}.png&width=180");
+    let url = format!("https://umamusu.wiki/w/thumb.php?f=Support_Card_{id}.png&width=360");
     let mut response = ureq::get(&url)
         .header("User-Agent", "UmaHelper (github.com/AdeDumby/UmaHelper)")
         .call()?;

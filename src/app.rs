@@ -159,6 +159,9 @@ impl App {
 
     fn import_page(&mut self, ui: &mut egui::Ui) {
         ui.label("Drop a screenshot here, or press Ctrl+V.");
+        if let Ok(data) = &self.data {
+            ui.label(format!("{} screenshots saved", data.store.entries.len()));
+        }
         ui.label(&self.status);
         let Ok(data) = &mut self.data else { return };
         let Some(pending) = &mut self.pending else {
@@ -358,15 +361,28 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.take_input(&ctx);
 
-        egui::Panel::left("pages").show(ui, |ui| {
-            ui.selectable_value(&mut self.page, Page::Import, "Import");
-            ui.selectable_value(&mut self.page, Page::Umas, "My Umas");
-            ui.selectable_value(&mut self.page, Page::Cards, "My cards");
-            ui.separator();
-            if let Ok(data) = &self.data {
-                ui.label(format!("{} screenshots saved", data.store.entries.len()));
-            }
-        });
+        egui::Panel::left("pages")
+            .exact_size(72.0)
+            .resizable(false)
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    for (page, icon, name) in [
+                        (Page::Import, "📥", "Import"),
+                        (Page::Umas, "🐎", "Umas"),
+                        (Page::Cards, "🎴", "Cards"),
+                    ] {
+                        let on = self.page == page;
+                        let icon = egui::RichText::new(icon).size(28.0);
+                        let button =
+                            egui::Button::selectable(on, icon).min_size([56.0, 48.0].into());
+                        if ui.add(button).on_hover_text(name).clicked() {
+                            self.page = page;
+                        }
+                        ui.small(name);
+                        ui.add_space(8.0);
+                    }
+                });
+            });
 
         egui::CentralPanel::default().show(ui, |ui| {
             if let Err(e) = &self.data {

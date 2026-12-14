@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod card_tile;
 mod cards;
 mod cards_page;
 mod filter;
@@ -19,7 +20,12 @@ fn main() -> anyhow::Result<()> {
     let app = app::App::new(dirs.data_dir());
     eframe::run_native(
         "UmaHelper",
-        eframe::NativeOptions::default(),
+        eframe::NativeOptions {
+            viewport: eframe::egui::ViewportBuilder::default()
+                .with_inner_size([1280.0, 800.0])
+                .with_min_inner_size([960.0, 600.0]),
+            ..Default::default()
+        },
         Box::new(|_| Ok(Box::new(app))),
     )
     .map_err(|e| anyhow::anyhow!("can't open the window: {e}"))
