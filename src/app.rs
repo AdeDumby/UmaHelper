@@ -629,7 +629,7 @@ impl eframe::App for App {
         self.take_input(&ctx);
         if let Ok(data) = &self.data {
             self.downloads.refresh(|| wanted(data));
-            self.downloads.fetch_art(&ctx);
+            self.downloads.fetch_unprompted(&ctx);
         }
         if self.downloads.take_finished()
             && let Ok(data) = &mut self.data
@@ -659,8 +659,13 @@ impl eframe::App for App {
                 }
                 Page::Cards => {
                     if let Ok(data) = &mut self.data {
-                        self.cards_page
-                            .show(ui, &mut data.cards, &mut self.textures, zoom);
+                        self.cards_page.show(
+                            ui,
+                            &mut data.cards,
+                            &mut self.textures,
+                            zoom,
+                            &self.downloads.events_state(),
+                        );
                     }
                 }
                 Page::Settings => self.settings_page(ui),

@@ -30,8 +30,8 @@ pub struct Downloads {
     folder: PathBuf,
     missing: Vec<Wanted>,
     events_missing: bool,
-    /// Whether the small art has been asked for since the app started.
-    art_tried: bool,
+    /// Whether the unasked downloads have run since the app started.
+    asked_unprompted: bool,
     /// Set when a download ends, until the app has seen it.
     finished: bool,
     looked: Option<Instant>,
@@ -47,7 +47,7 @@ impl Downloads {
             missing: Vec::new(),
             events_missing: false,
             finished: false,
-            art_tried: false,
+            asked_unprompted: false,
             looked: None,
             running: None,
             done: 0.0,
@@ -105,10 +105,11 @@ impl Downloads {
         std::mem::take(&mut self.finished)
     }
 
-    /// The badges, icons and letters are few and tiny, and the pages look wrong
-    /// without them: fetch them without being asked, once.
-    pub fn fetch_art(&mut self, ctx: &egui::Context) {
-        if self.art_tried || self.running.is_some() {
+    /// The pages look broken without the badges and letters, or without what
+    /// event choices give, and both are only a few requests: fetch them without
+    /// being asked, once each time the app starts.
+    pub fn fetch_unprompted(&mut self, ctx: &egui::Context) {
+        if self.asked_unprompted || self.running.is_some() {
             return;
         }
         let art: Vec<Wanted> = self
@@ -117,9 +118,26 @@ impl Downloads {
             .filter(|(url, _)| url.contains("/w/images/"))
             .cloned()
             .collect();
-        if !art.is_empty() {
-            self.art_tried = true;
-            self.start(ctx.clone(), art, None);
+        let events = self.events_file();
+        if !art.is_empty() || events.is_some() {
+            self.asked_unprompted = true;
+            self.start(ctx.clone(), art, events);
+        }
+    }
+
+    /// Where to put the events, if they need fetching.
+    fn events_file(&self) -> Option<PathBuf> {
+        self.events_missing.then(|| self.folder.join("events.json"))
+    }
+
+    /// Why there are no events yet, for the page that shows them.
+    pub fn events_state(&self) -> String {
+        if self.running.is_some() {
+            "Downloading the choices...".into()
+        } else if self.error.is_empty() {
+            "Choices aren't downloaded yet: see Settings.".into()
+        } else {
+            self.error.clone()
         }
     }
 
@@ -172,7 +190,7 @@ impl Downloads {
                 if in_a_row >= 5 {
                     break;
                 }
-                let _ = send.send(Progress::At((n + 1) as f32 / total as f32));
+                let _ = send.send(Progress::At((n + 1) as f32 / total.max(1) as f32));
                 ctx.request_repaint();
                 thread::sleep(Duration::from_millis(500));
             }

@@ -61,8 +61,9 @@ impl CardsPage {
         cards: &mut Cards,
         textures: &mut Textures,
         zoom: f32,
+        events_state: &str,
     ) {
-        self.details(ui, cards);
+        self.details(ui, cards, events_state);
         ui.heading(format!("{} cards owned", cards.owned.len()));
         if !self.status.is_empty() {
             ui.label(&self.status);
@@ -243,7 +244,7 @@ impl CardsPage {
     }
 
     /// The right column: picture, level and limit break, then boosts.
-    fn details(&mut self, ui: &mut egui::Ui, cards: &mut Cards) {
+    fn details(&mut self, ui: &mut egui::Ui, cards: &mut Cards, events_state: &str) {
         let width = (ui.available_width() * 0.32).clamp(260.0, 380.0);
         egui::Panel::right("card_details")
             .exact_size(width)
@@ -267,7 +268,7 @@ impl CardsPage {
                 match self.tab {
                     Tab::Boosts => boosts(ui, &card, level),
                     Tab::Skills => card_skills(ui, cards, &card),
-                    Tab::Events => card_events(ui, cards, &card),
+                    Tab::Events => card_events(ui, cards, &card, events_state),
                 }
             });
     }
@@ -393,7 +394,7 @@ fn card_skills(ui: &mut egui::Ui, cards: &Cards, card: &Card) {
         });
 }
 
-fn card_events(ui: &mut egui::Ui, cards: &Cards, card: &Card) {
+fn card_events(ui: &mut egui::Ui, cards: &Cards, card: &Card, state: &str) {
     if card.events.is_empty() {
         ui.label("None.");
         return;
@@ -402,6 +403,11 @@ fn card_events(ui: &mut egui::Ui, cards: &Cards, card: &Card) {
         .id_salt(("events", card.id))
         .auto_shrink(false)
         .show(ui, |ui| {
+            // With nothing downloaded, say so rather than blaming each event.
+            if cards.choices.is_empty() {
+                ui.colored_label(ui.visuals().warn_fg_color, state);
+                ui.add_space(4.0);
+            }
             for event in &card.events {
                 let title = if event.step > 0 {
                     format!("{}  {}/{}", event.title, event.step, event.steps)
@@ -419,7 +425,9 @@ fn card_events(ui: &mut egui::Ui, cards: &Cards, card: &Card) {
 
 fn event_choices(ui: &mut egui::Ui, cards: &Cards, id: u32) {
     let Some(info) = cards.choices.get(&id) else {
-        ui.weak("Choices not listed.");
+        if !cards.choices.is_empty() {
+            ui.weak("The wiki doesn't list these choices.");
+        }
         return;
     };
     if !info.note.is_empty() {

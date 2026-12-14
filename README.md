@@ -6,7 +6,8 @@ It never clicks, types in or otherwise touches the game.
 ## Now
 
 The **Import** page asks you to import the card and Uma lists from the game's `master.mdb` (read only)
-the first time and after game updates, then to download any missing pictures and card events. Both are also under
+the first time and after game updates, then to download any missing pictures.
+The badges, letters and card events are fetched without asking. Both are also under
 **Settings**.
 
 Then drop or paste a screenshot.
