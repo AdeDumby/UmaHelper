@@ -16,8 +16,8 @@ use crate::{
     textures::{Texture, Textures},
 };
 
-/// Cards in a row of the grid.
-const ACROSS: usize = 5;
+/// A row takes as many cards as fit at this width, then they stretch to fill it.
+const MIN_TILE: f32 = 150.0;
 const GAP: f32 = 8.0;
 /// Width of the scrollbar and the space beside it.
 const BAR_SPACE: f32 = 24.0;
@@ -93,16 +93,15 @@ impl CardsPage {
             .cloned()
             .collect();
 
-        let width = (ui.available_width() - BAR_SPACE) / ACROSS as f32 - GAP;
-        let width = width.clamp(60.0, 180.0);
-        let rows = listed.len().div_ceil(ACROSS);
+        let (across, width) = columns(ui.available_width() - BAR_SPACE);
+        let rows = listed.len().div_ceil(across);
         // Taken out while the tiles borrow the rest of the page.
         let mut scroll = std::mem::take(&mut self.scroll);
         ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
         scroll.show_rows(ui, width * card_tile::ASPECT, rows, |ui, range| {
             for row in range {
                 ui.horizontal(|ui| {
-                    for card in listed.iter().skip(row * ACROSS).take(ACROSS) {
+                    for card in listed.iter().skip(row * across).take(across) {
                         self.tile(ui, width, cards, textures, card);
                     }
                 });
@@ -234,6 +233,13 @@ impl CardsPage {
     }
 }
 
+/// How many tiles go in a row this wide, and how wide each one is.
+fn columns(room: f32) -> (usize, f32) {
+    let across = ((room + GAP) / (MIN_TILE + GAP)).floor().max(1.0);
+    let width = (room + GAP) / across - GAP;
+    (across as usize, width.max(60.0))
+}
+
 /// A card just ticked as owned.
 const NEW: Owned = Owned {
     limit_break: 0,
@@ -314,5 +320,20 @@ fn icon_toggle<T: Ord + Copy>(
     };
     if response.clicked() && !chosen.remove(&value) {
         chosen.insert(value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_fill_the_width() {
+        for (room, expected) in [(800.0, 5), (1370.0, 8), (100.0, 1)] {
+            let (across, width) = columns(room);
+            assert_eq!(across, expected);
+            let used = across as f32 * (width + GAP) - GAP;
+            assert!((used - room).abs() < 0.01);
+        }
     }
 }
