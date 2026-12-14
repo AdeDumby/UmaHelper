@@ -48,7 +48,8 @@ impl LeftScroll {
                 self.jump_to = Some(along.clamp(0.0, 1.0) * hidden);
                 ui.ctx().request_repaint();
             }
-            let top = track.top() + travel * (output.state.offset().y / hidden).clamp(0.0, 1.0);
+            let top =
+                track.top() + travel * (output.state.clamped_offset().y / hidden).clamp(0.0, 1.0);
             let bar = egui::Rect::from_min_size(pos2(track.left() + 2.0, top), vec2(8.0, handle));
             let style = ui.style().interact(&response);
             ui.painter()
