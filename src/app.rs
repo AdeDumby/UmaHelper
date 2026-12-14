@@ -647,6 +647,7 @@ impl eframe::App for App {
                             ui,
                             &mut data.umas,
                             &data.cards.skills,
+                            &data.cards.art_dir(),
                             &mut self.textures,
                         );
                     }

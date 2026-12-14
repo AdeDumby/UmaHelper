@@ -1,4 +1,4 @@
-//! The game's rarity badges and type icons, downloaded from umamusu.wiki to
+//! The game's rarity badges, type icons and grade letters, downloaded from umamusu.wiki to
 //! this PC like the card pictures. They belong to Cygames, so they are not
 //! part of the program.
 
@@ -12,12 +12,18 @@ use crate::cards::Kind;
 pub enum Icon {
     Rarity(u8),
     Type(Kind),
+    /// An aptitude letter, from 1 (G) to 8 (S).
+    Grade(u8),
 }
 
 impl Icon {
     pub fn all() -> impl Iterator<Item = Self> {
         let rarities = [1, 2, 3].map(Self::Rarity);
-        rarities.into_iter().chain(Kind::ALL.map(Self::Type))
+        let grades = [1, 2, 3, 4, 5, 6, 7, 8].map(Self::Grade);
+        rarities
+            .into_iter()
+            .chain(Kind::ALL.map(Self::Type))
+            .chain(grades)
     }
 
     /// Where the wiki keeps the file.
@@ -33,6 +39,14 @@ impl Icon {
             Self::Type(Kind::Wit) => "9/9a/Support_Type_Wit.png",
             Self::Type(Kind::Pal) => "e/e4/Support_Type_Pal.png",
             Self::Type(Kind::Group) => "8/83/Support_Type_Group.png",
+            Self::Grade(1) => "d/db/Rank_G.png",
+            Self::Grade(2) => "d/d0/Rank_F.png",
+            Self::Grade(3) => "a/ad/Rank_E.png",
+            Self::Grade(4) => "9/93/Rank_D.png",
+            Self::Grade(5) => "5/56/Rank_C.png",
+            Self::Grade(6) => "d/df/Rank_B.png",
+            Self::Grade(7) => "4/49/Rank_A.png",
+            Self::Grade(_) => "7/7e/Rank_S.png",
         }
     }
 
@@ -77,7 +91,11 @@ mod tests {
     #[test]
     fn every_icon_has_its_own_file() {
         let names: std::collections::HashSet<_> = Icon::all().map(Icon::file_name).collect();
-        assert_eq!(names.len(), 10);
-        assert!(names.iter().all(|n| n.starts_with("Support_")));
+        assert_eq!(names.len(), 18);
+        assert!(
+            names
+                .iter()
+                .all(|n| n.ends_with(".png") && !n.contains('/'))
+        );
     }
 }

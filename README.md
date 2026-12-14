@@ -23,10 +23,11 @@ Then drop or paste a screenshot.
   Click a card to see its picture, boosts, skills and training events, double-click to mark it as owned.
   The size of the cards in the list is set in **Settings**.
   **Can level up** shows the owned cards below their level cap.
-- Clicking an Uma also lists her unique skill, starting skills and what each potential level unlocks.
+- Clicking an Uma also shows her aptitudes and lists her unique skill, starting skills and what each
+  potential level unlocks. Hover a skill's name to read what it does.
 - Other screens are saved with the type you choose.
 
-Card pictures, Uma portraits, rarity badges and type icons are downloaded from
+Card pictures, Uma portraits, rarity badges, type icons and grade letters are downloaded from
 [umamusu.wiki](https://umamusu.wiki), once each. They are Cygames' art and are not part of this repository.
 What event choices give comes from the same wiki (CC BY-SA); skills and event titles come from your
 `master.mdb`.

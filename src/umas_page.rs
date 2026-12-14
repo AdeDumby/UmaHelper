@@ -1,12 +1,16 @@
 //! The "My Umas" page: every Uma in the game, the ones you have in colour.
 
-use std::collections::{BTreeSet, HashMap, hash_map::Entry};
+use std::{
+    collections::{BTreeSet, HashMap, hash_map::Entry},
+    path::Path,
+};
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
 };
 
 use crate::{
+    art::{Art, Icon},
     filter::{Aptitude, Filter, Sort},
     scroll::LeftScroll,
     skills::{self as skill_list, Skills},
@@ -33,6 +37,7 @@ pub struct UmasPage {
     selected: Option<u32>,
     pub status: String,
     textures: HashMap<u32, egui::TextureHandle>,
+    art: Art,
     scroll: LeftScroll,
 }
 
@@ -42,9 +47,10 @@ impl UmasPage {
         ui: &mut egui::Ui,
         umas: &mut Trainees,
         skills: &Skills,
+        art_dir: &Path,
         textures: &mut Textures,
     ) {
-        self.details(ui, umas, skills);
+        self.details(ui, umas, skills, art_dir);
         let owned = umas.mine.values().filter(|u| u.owned).count();
         ui.heading(format!("{owned} Umas owned"));
         if !self.status.is_empty() {
@@ -178,10 +184,10 @@ impl UmasPage {
     }
 
     /// The right column, where what was read can be corrected by hand.
-    fn details(&mut self, ui: &mut egui::Ui, umas: &mut Trainees, skills: &Skills) {
-        let width = (ui.available_width() * 0.28).clamp(240.0, 340.0);
+    fn details(&mut self, ui: &mut egui::Ui, umas: &mut Trainees, skills: &Skills, art_dir: &Path) {
+        // Wide enough for four aptitudes side by side.
         egui::Panel::right("uma_details")
-            .exact_size(width)
+            .exact_size(380.0)
             .resizable(false)
             .show(ui, |ui| {
                 let Some(trainee) = self.selected.and_then(|id| umas.get(id)).cloned() else {
@@ -198,7 +204,11 @@ impl UmasPage {
                 });
                 ui.separator();
                 if let Some(aptitudes) = &trainee.aptitudes {
-                    aptitude_table(ui, aptitudes);
+                    let letters = std::array::from_fn(|i| {
+                        let letter = Icon::Grade(i as u8 + 1);
+                        self.art.get(ui.ctx(), art_dir.to_owned(), letter)
+                    });
+                    aptitude_table(ui, aptitudes, &letters);
                     ui.separator();
                 }
 
@@ -308,15 +318,58 @@ fn aptitude_choices(ui: &mut egui::Ui, wanted: &mut Aptitude) {
     });
 }
 
-fn aptitude_table(ui: &mut egui::Ui, aptitudes: &Aptitudes) {
-    for ((label, names), grades) in GROUPS.iter().zip(aptitudes.groups()) {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(*label);
-            for (name, &value) in names.iter().zip(grades) {
-                ui.label(format!("{name} {}", grade(value)));
+/// The aptitudes as the game shows them: a row for each group, a box for each
+/// aptitude with its grade letter. `letters` are G to S, where downloaded.
+fn aptitude_table(
+    ui: &mut egui::Ui,
+    aptitudes: &Aptitudes,
+    letters: &[Option<egui::TextureHandle>; 8],
+) {
+    const ROW: f32 = 28.0;
+    const BETWEEN: f32 = 5.0;
+    const LABEL: f32 = 66.0;
+    let brown = Color32::from_rgb(121, 64, 22);
+    let border = Stroke::new(1.5, Color32::from_rgb(222, 212, 198));
+    let font = FontId::new(12.0, game_font());
+
+    egui::Frame::new()
+        .fill(Color32::from_rgb(252, 251, 249))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(6, 8))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = BETWEEN;
+            for ((label, names), grades) in GROUPS.iter().zip(aptitudes.groups()) {
+                let width = ui.available_width();
+                let (row, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
+                let painter = ui.painter();
+                let at = pos2(row.left() + LABEL / 2.0, row.center().y);
+                painter.text(at, Align2::CENTER_CENTER, *label, font.clone(), brown);
+
+                // Every row has room for four, so the boxes line up.
+                let each = (width - LABEL - 3.0 * BETWEEN) / 4.0;
+                for (i, (name, &value)) in names.iter().zip(grades).enumerate() {
+                    let left = row.left() + LABEL + i as f32 * (each + BETWEEN);
+                    let place = Rect::from_min_size(pos2(left, row.top()), vec2(each, ROW));
+                    painter.rect(place, 6.0, Color32::WHITE, border, StrokeKind::Inside);
+                    let letter = vec2(17.0, 17.0);
+                    let middle = pos2(place.right() - letter.x / 2.0 - 2.0, place.center().y);
+                    let text_at = pos2((place.left() + middle.x - letter.x / 2.0) / 2.0, middle.y);
+                    painter.text(text_at, Align2::CENTER_CENTER, *name, font.clone(), brown);
+                    let index = usize::from(value).saturating_sub(1);
+                    match letters.get(index).and_then(Option::as_ref) {
+                        Some(texture) => {
+                            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                            let square = Rect::from_center_size(middle, letter);
+                            painter.image(texture.id(), square, uv, Color32::WHITE);
+                        }
+                        None => {
+                            let text = grade(value);
+                            painter.text(middle, Align2::CENTER_CENTER, text, font.clone(), brown);
+                        }
+                    }
+                }
             }
         });
-    }
 }
 
 /// Five stars, each a little over its neighbour as in the game.

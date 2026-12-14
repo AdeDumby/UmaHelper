@@ -43,7 +43,7 @@ pub fn name(skills: &Skills, id: u32) -> String {
         .map_or_else(|| format!("Skill {id}"), |s| s.name.clone())
 }
 
-/// One skill with its description. A `dim` one isn't unlocked yet.
+/// One skill by name, described on hover. A `dim` one isn't unlocked yet.
 pub fn show(ui: &mut egui::Ui, skills: &Skills, id: u32, tag: Option<&str>, dim: bool) {
     let rarity = skills.get(&id).map_or(1, |s| s.rarity);
     let mut color = match rarity {
@@ -55,13 +55,12 @@ pub fn show(ui: &mut egui::Ui, skills: &Skills, id: u32, tag: Option<&str>, dim:
         color = color.gamma_multiply(0.5);
     }
     ui.horizontal_wrapped(|ui| {
-        ui.colored_label(color, name(skills, id));
+        let label = ui.colored_label(color, name(skills, id));
+        if let Some(skill) = skills.get(&id) {
+            label.on_hover_text(&skill.description);
+        }
         if let Some(tag) = tag {
             ui.weak(tag);
         }
     });
-    if let Some(skill) = skills.get(&id) {
-        ui.add(egui::Label::new(egui::RichText::new(&skill.description).small().weak()).wrap());
-    }
-    ui.add_space(4.0);
 }
