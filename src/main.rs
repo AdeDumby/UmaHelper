@@ -19,6 +19,8 @@ mod scroll;
 mod settings;
 mod skills;
 mod store;
+mod team;
+mod team_page;
 mod templates;
 mod textures;
 mod timer;

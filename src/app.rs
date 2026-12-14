@@ -19,6 +19,7 @@ use crate::{
     reader,
     settings::{self, Settings},
     store::{ScreenKind, Store},
+    team_page::TeamPage,
     textures::{Texture, Textures},
     timer::{self, Timer},
     trainees::{self, Trainees, Uma},
@@ -83,6 +84,7 @@ enum Page {
     Umas,
     Cards,
     Deck,
+    Team,
     Settings,
 }
 
@@ -104,6 +106,7 @@ pub struct App {
     cards_page: CardsPage,
     deck_page: DeckPage,
     timer: Timer,
+    team_page: TeamPage,
     alarm_test: String,
 }
 
@@ -176,6 +179,7 @@ impl App {
             cards_page: CardsPage::default(),
             deck_page: DeckPage::new(dir),
             timer: Timer::new(dir),
+            team_page: TeamPage::new(dir),
             alarm_test: String::new(),
         };
         // After an update of the app, read the game again without being asked.
@@ -452,6 +456,7 @@ impl App {
                         (Page::Umas, Texture::NavUmas, "Umas"),
                         (Page::Cards, Texture::NavCards, "Cards"),
                         (Page::Deck, Texture::NavDeck, "Deck"),
+                        (Page::Team, Texture::NavTeam, "Team"),
                     ] {
                         self.nav_button(ui, page, icon, name);
                         ui.small(name);
@@ -703,6 +708,11 @@ impl eframe::App for App {
                             zoom,
                             &self.downloads.events_state(),
                         );
+                    }
+                }
+                Page::Team => {
+                    if let Ok(data) = &self.data {
+                        self.team_page.show(ui, &data.umas);
                     }
                 }
                 Page::Deck => {
