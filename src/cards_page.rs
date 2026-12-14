@@ -10,7 +10,10 @@ use std::{
 
 use eframe::egui;
 
-use crate::cards::{self, Card, Cards, Kind, Owned};
+use crate::{
+    cards::{self, Card, Cards, Kind, Owned},
+    scroll::LeftScroll,
+};
 
 const ROW_HEIGHT: f32 = 72.0;
 
@@ -28,6 +31,7 @@ pub struct CardsPage {
     download: Option<mpsc::Receiver<Progress>>,
     /// The card whose effects are shown.
     selected: Option<u32>,
+    scroll: LeftScroll,
 }
 
 impl CardsPage {
@@ -139,7 +143,9 @@ impl CardsPage {
             .collect();
 
         let mut changed = false;
-        egui::ScrollArea::vertical().show_rows(ui, ROW_HEIGHT, listed.len(), |ui, range| {
+        // Taken out while the rows borrow the rest of the page.
+        let mut scroll = std::mem::take(&mut self.scroll);
+        scroll.show_rows(ui, ROW_HEIGHT, listed.len(), |ui, range| {
             for card in &listed[range] {
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), ROW_HEIGHT),
@@ -148,6 +154,7 @@ impl CardsPage {
                 );
             }
         });
+        self.scroll = scroll;
         if changed && let Err(e) = cards.save_owned() {
             self.status = format!("Couldn't save: {e:#}");
         }
@@ -234,7 +241,8 @@ impl CardsPage {
             if ui.selectable_label(selected, name).clicked() {
                 self.selected = Some(card.id);
             }
-            ui.label(format!("{:?} {}", card.kind, card.title));
+            let title = format!("{:?} {}", card.kind, card.title);
+            ui.add(egui::Label::new(title).truncate());
             if let Some(entry) = &mut entry {
                 ui.horizontal(|ui| {
                     ui.label("Limit break");

@@ -7,6 +7,7 @@ mod cards_page;
 mod filter;
 mod reader;
 mod roster;
+mod scroll;
 mod store;
 mod templates;
 
