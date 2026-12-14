@@ -34,7 +34,7 @@ Then drop or paste a screenshot.
   seldom holds. Every skill is labelled with what it is limited to. Click six cards to see their boosts together (Race
   Bonus against the suggested 34%) and the skills they can give. One card you do not own can be added
   as borrowed, at full limit break. As in the game, no Uma can appear twice (group cards count everyone on them), and none of the
-  trainee herself.
+  trainee herself. Up to ten decks can be saved for each Uma, in the **Saved** tab.
 - Other screens are saved with the type you choose.
 
 Card pictures, Uma portraits, rarity badges, type icons and grade letters are downloaded from

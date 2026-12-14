@@ -13,7 +13,9 @@ use crate::{
     card_list, card_tile,
     cards::{self, Card, Cards, Kind, Owned},
     cards_page::{BAR_SPACE, GAP, MIN_TILE, amount, columns, icon_toggle, load},
-    deck::{self, Build, Deck, RACE_BONUS_TARGET, Refused, Suits},
+    deck::{
+        self, Build, Deck, Library, RACE_BONUS_TARGET, Refused, SAVED_PER_UMA, SavedDeck, Suits,
+    },
     scroll::LeftScroll,
     skills,
     textures::{Texture, Textures, game_font},
@@ -58,6 +60,7 @@ enum Tab {
     #[default]
     Totals,
     Skills,
+    Saved,
 }
 
 /// A card in the list, with what it brings to this race.
@@ -88,6 +91,10 @@ impl Listed<'_> {
 pub struct DeckPage {
     file: PathBuf,
     deck: Deck,
+    library_file: PathBuf,
+    library: Library,
+    /// A saved deck whose "Delete" has been clicked once.
+    deleting: Option<usize>,
     search: String,
     kinds: BTreeSet<Kind>,
     borrow: bool,
@@ -102,7 +109,21 @@ pub struct DeckPage {
 impl DeckPage {
     pub fn new(dir: &Path) -> Self {
         let file = dir.join("deck.json");
+        let library_file = dir.join("decks.json");
+        let mut status = String::new();
+        let library = cards::load(&library_file).unwrap_or_else(|e: anyhow::Error| {
+            // Set aside rather than written over by the next save.
+            let aside = library_file.with_extension("damaged");
+            status = match std::fs::rename(&library_file, &aside) {
+                Ok(()) => format!("Saved decks couldn't be read, kept as {}.", aside.display()),
+                Err(_) => format!("Saved decks couldn't be read: {e:#}"),
+            };
+            Library::default()
+        });
         Self {
+            library,
+            library_file,
+            status,
             // A damaged file only means starting the deck again.
             deck: cards::load(&file).unwrap_or_default(),
             file,
@@ -119,6 +140,7 @@ impl DeckPage {
         zoom: f32,
     ) {
         let before = self.deck.clone();
+        let library_before = self.library.clone();
         // Cards showing the Uma herself can't be in her deck.
         if let Some(trainee) = self.deck.trainee.and_then(|id| umas.get(id)) {
             self.deck.leave_out(cards, trainee.character());
@@ -133,6 +155,14 @@ impl DeckPage {
         ui.separator();
         self.list(ui, cards, umas, textures, zoom);
 
+        if self.library != library_before
+            && let Err(e) = cards::save(&self.library_file, &self.library)
+        {
+            self.status = format!("Couldn't save: {e:#}");
+        }
+        if self.deck.trainee != before.trainee {
+            self.deleting = None;
+        }
         if self.deck != before {
             if self.deck.cards != before.cards {
                 self.status.clear();
@@ -394,6 +424,13 @@ impl DeckPage {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.tab, Tab::Totals, "Totals");
                     ui.selectable_value(&mut self.tab, Tab::Skills, "Skills");
+                    let kept = self.deck.trainee.map_or(0, |t| self.library.of(t).len());
+                    let label = if kept > 0 {
+                        format!("Saved ({kept})")
+                    } else {
+                        "Saved".to_owned()
+                    };
+                    ui.selectable_value(&mut self.tab, Tab::Saved, label);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Empty the deck").clicked() {
                             self.deck.cards.clear();
@@ -405,6 +442,7 @@ impl DeckPage {
                     .show(ui, |ui| match self.tab {
                         Tab::Totals => self.totals(ui, cards),
                         Tab::Skills => deck_skills(ui, cards, &self.deck),
+                        Tab::Saved => self.saved(ui, cards),
                     });
             });
     }
@@ -478,6 +516,91 @@ impl DeckPage {
         ui.weak("Conditional unique effects aren't counted.");
     }
 
+    /// The selected Uma's saved decks.
+    fn saved(&mut self, ui: &mut egui::Ui, cards: &Cards) {
+        let Some(trainee) = self.deck.trainee else {
+            ui.label("Pick an Uma above to save decks for her.");
+            return;
+        };
+        let kept = self.library.of(trainee).len();
+        let room = kept < SAVED_PER_UMA && !self.deck.cards.is_empty();
+        ui.horizontal(|ui| {
+            let save = egui::Button::new("Save this deck");
+            if ui.add_enabled(room, save).clicked() {
+                self.library.add(&self.deck);
+                self.deleting = None;
+            }
+            ui.weak(format!("{kept} of {SAVED_PER_UMA}"));
+        });
+
+        for index in 0..self.library.of(trainee).len() {
+            let Some(saved) = self.library.of(trainee).get(index).cloned() else {
+                break;
+            };
+            ui.separator();
+            let current = saved.cards == self.deck.cards && saved.build == self.deck.build;
+            ui.horizontal(|ui| {
+                if let Some(entry) = self.library.get_mut(trainee, index) {
+                    let name = egui::TextEdit::singleline(&mut entry.name);
+                    ui.add(name.desired_width(170.0).char_limit(40));
+                }
+                ui.weak(race_label(saved.build));
+            });
+            self.saved_cards(ui, cards, &saved);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!current, egui::Button::new("Load"))
+                    .clicked()
+                {
+                    self.deck.build = saved.build;
+                    self.deck.cards = saved.cards.clone();
+                }
+                let replace = !current && !self.deck.cards.is_empty();
+                let button = egui::Button::new("Replace with current");
+                if ui.add_enabled(replace, button).clicked()
+                    && let Some(entry) = self.library.get_mut(trainee, index)
+                {
+                    entry.build = self.deck.build;
+                    entry.cards = self.deck.cards.clone();
+                }
+                // Asked twice, as there is no undoing it.
+                let sure = self.deleting == Some(index);
+                let label = if sure { "Really delete?" } else { "Delete" };
+                if ui.button(label).clicked() {
+                    if sure {
+                        self.library.remove(trainee, index);
+                        self.deleting = None;
+                    } else {
+                        self.deleting = Some(index);
+                    }
+                }
+            });
+        }
+    }
+
+    /// A saved deck's cards, small, named on hover.
+    fn saved_cards(&mut self, ui: &mut egui::Ui, cards: &Cards, saved: &SavedDeck) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for &id in &saved.cards {
+                let Some(card) = cards.all.iter().find(|c| c.id == id) else {
+                    continue;
+                };
+                if let Entry::Vacant(entry) = self.textures.entry(id)
+                    && let Some(picture) = load(ui.ctx(), cards, id, Some((360, 480)))
+                {
+                    entry.insert(picture);
+                }
+                let size = vec2(48.0, 64.0);
+                let response = match self.textures.get(&id) {
+                    Some(texture) => ui.add(egui::Image::new(texture).fit_to_exact_size(size)),
+                    None => ui.add_sized(size, egui::Label::new(&card.character).truncate()),
+                };
+                response.on_hover_text(format!("{} {}", card.character, card.title));
+            }
+        });
+    }
+
     fn slots(&mut self, ui: &mut egui::Ui, cards: &Cards, textures: &mut Textures) {
         ui.spacing_mut().item_spacing = vec2(GAP, GAP);
         let width = (ui.available_width() - 2.0 * GAP) / 3.0;
@@ -515,6 +638,17 @@ impl DeckPage {
             self.deck.cards.retain(|&c| c != id);
         }
     }
+}
+
+/// The race a deck is for, in a few words.
+fn race_label(build: Build) -> String {
+    let parts = [build.track, build.distance, build.style];
+    let named: Vec<&str> = GROUPS
+        .iter()
+        .zip(parts)
+        .filter_map(|((_, names), part)| names.get(part?).copied())
+        .collect();
+    named.join(", ")
 }
 
 fn empty_slot(ui: &mut egui::Ui, width: f32) {

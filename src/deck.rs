@@ -296,6 +296,60 @@ pub enum Refused {
     SameUma(u32),
 }
 
+/// How many decks can be saved for each Uma.
+pub const SAVED_PER_UMA: usize = 10;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedDeck {
+    pub name: String,
+    pub build: Build,
+    pub cards: Vec<u32>,
+}
+
+/// The saved decks, by trainee id.
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Library(BTreeMap<u32, Vec<SavedDeck>>);
+
+impl Library {
+    pub fn of(&self, trainee: u32) -> &[SavedDeck] {
+        self.0.get(&trainee).map_or(&[], Vec::as_slice)
+    }
+
+    /// Saves the deck for its trainee, under the first free number. Returns
+    /// false if she has no room left, or the deck has nobody or no cards.
+    pub fn add(&mut self, deck: &Deck) -> bool {
+        let Some(trainee) = deck.trainee else {
+            return false;
+        };
+        if deck.cards.is_empty() || self.of(trainee).len() >= SAVED_PER_UMA {
+            return false;
+        }
+        let list = self.0.entry(trainee).or_default();
+        let name = (1..)
+            .map(|n| format!("Deck {n}"))
+            .find(|name| list.iter().all(|d| &d.name != name))
+            .unwrap_or_default();
+        list.push(SavedDeck {
+            name,
+            build: deck.build,
+            cards: deck.cards.clone(),
+        });
+        true
+    }
+
+    pub fn get_mut(&mut self, trainee: u32, index: usize) -> Option<&mut SavedDeck> {
+        self.0.get_mut(&trainee)?.get_mut(index)
+    }
+
+    pub fn remove(&mut self, trainee: u32, index: usize) {
+        if let Some(list) = self.0.get_mut(&trainee)
+            && index < list.len()
+        {
+            list.remove(index);
+        }
+    }
+}
+
 /// What a deck's boosts come to, each with whether it's a percentage.
 #[derive(Debug, Default)]
 pub struct Totals {
@@ -501,5 +555,30 @@ mod tests {
         assert_eq!(deck.toggle(&cards, 3), Ok(()));
         deck.leave_out(&cards, 1001);
         assert_eq!(deck.cards, [3]);
+    }
+
+    #[test]
+    fn each_uma_keeps_ten_decks() {
+        let mut library = Library::default();
+        let mut deck = Deck {
+            trainee: Some(100101),
+            build: build(1, 2),
+            cards: vec![30001],
+        };
+        for _ in 0..SAVED_PER_UMA {
+            assert!(library.add(&deck));
+        }
+        assert!(!library.add(&deck));
+        // A freed number is used again.
+        library.remove(100101, 2);
+        assert!(library.add(&deck));
+        assert_eq!(library.of(100101).last().unwrap().name, "Deck 3");
+        deck.trainee = Some(100201);
+        assert!(library.add(&deck));
+        deck.trainee = None;
+        assert!(!library.add(&deck));
+
+        let text = serde_json::to_string(&library).unwrap();
+        assert_eq!(serde_json::from_str::<Library>(&text).unwrap(), library);
     }
 }
