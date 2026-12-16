@@ -14,6 +14,8 @@ pub enum Icon {
     Type(Kind),
     /// An aptitude letter, from 1 (G) to 8 (S).
     Grade(u8),
+    /// A stat's rank, 0 (G) to 97 (US9), as `ranks::StatRank` numbers them.
+    Rank(u8),
 }
 
 impl Icon {
@@ -24,11 +26,13 @@ impl Icon {
             .into_iter()
             .chain(Kind::ALL.map(Self::Type))
             .chain(grades)
+            .chain((0..=97).map(Self::Rank))
     }
 
     /// Where the wiki keeps the file.
     fn path(self) -> &'static str {
         match self {
+            Self::Rank(_) => "",
             Self::Rarity(3) => "7/7a/Support_Rarity_SSR_Badge.png",
             Self::Rarity(2) => "8/87/Support_Rarity_SR_Badge.png",
             Self::Rarity(_) => "a/a2/Support_Rarity_R_Badge.png",
@@ -51,11 +55,20 @@ impl Icon {
     }
 
     pub fn url(self) -> String {
-        format!("https://umamusu.wiki/w/images/{}", self.path())
+        match self {
+            // The stat letters, with their "+", are only on GameTora.
+            Self::Rank(n) => {
+                format!("https://media.gametora.com/umamusume/ui/rank/simple/{n:02}.png")
+            }
+            _ => format!("https://umamusu.wiki/w/images/{}", self.path()),
+        }
     }
 
-    pub fn file_name(self) -> &'static str {
-        &self.path()["0/00/".len()..]
+    pub fn file_name(self) -> String {
+        match self {
+            Self::Rank(n) => format!("stat_rank_{n:02}.png"),
+            _ => self.path()["0/00/".len()..].to_owned(),
+        }
     }
 }
 
@@ -95,8 +108,8 @@ mod tests {
 
     #[test]
     fn every_icon_has_its_own_file() {
-        let names: std::collections::HashSet<_> = Icon::all().map(Icon::file_name).collect();
-        assert_eq!(names.len(), 18);
+        let names: std::collections::HashSet<String> = Icon::all().map(Icon::file_name).collect();
+        assert_eq!(names.len(), 18 + 98);
         assert!(
             names
                 .iter()

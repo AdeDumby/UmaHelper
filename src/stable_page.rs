@@ -157,23 +157,62 @@ impl StablePage {
         }
         let mut clicked = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for uma in &self.stable.umas {
-                if self.filter.as_ref().is_some_and(|f| !uma.has_tag(f)) {
-                    continue;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                for uma in &self.stable.umas {
+                    if self.filter.as_ref().is_some_and(|f| !uma.has_tag(f)) {
+                        continue;
+                    }
+                    let on = self.selected == Some(uma.id);
+                    if Self::card(&mut self.textures, ui, umas, uma, on) {
+                        clicked = Some(uma.id);
+                    }
                 }
-                let name = umas.get(uma.trainee).map_or_else(
-                    || "Unknown".to_owned(),
-                    |t| format!("{} {}", t.name, t.title),
-                );
-                let on = self.selected == Some(uma.id);
+            });
+        });
+        if let Some(id) = clicked {
+            self.selected = Some(id);
+            self.waiting = false;
+            self.confirm_delete = false;
+        }
+    }
+
+    /// One Uma in a box with her picture, all of it clickable. True if clicked.
+    fn card(
+        textures: &mut HashMap<String, egui::TextureHandle>,
+        ui: &mut egui::Ui,
+        umas: &Trainees,
+        uma: &StableUma,
+        on: bool,
+    ) -> bool {
+        let name = umas.get(uma.trainee).map_or_else(
+            || "Unknown".to_owned(),
+            |t| format!("{} {}", t.name, t.title),
+        );
+        let accent = ui.visuals().selection.bg_fill;
+        let stroke = if on {
+            Stroke::new(2.0, accent)
+        } else {
+            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)
+        };
+        let fill = if on {
+            accent.gamma_multiply(0.25)
+        } else {
+            ui.visuals().faint_bg_color
+        };
+        let frame = egui::Frame::new()
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(8.0)
+            .inner_margin(8.0)
+            .show(ui, |ui| {
+                ui.set_width(300.0);
                 ui.horizontal(|ui| {
-                    portrait(&mut self.textures, ui, &umas.picture(uma.trainee), PORTRAIT);
+                    portrait(textures, ui, &umas.picture(uma.trainee), PORTRAIT);
                     ui.vertical(|ui| {
-                        if ui.selectable_label(on, name).clicked() {
-                            clicked = Some(uma.id);
-                        }
-                        let [s, st, p, g, w] = uma.stats;
+                        ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate());
                         if uma.stats.iter().any(|&v| v > 0) {
+                            let [s, st, p, g, w] = uma.stats;
                             ui.small(format!("{s} / {st} / {p} / {g} / {w}"));
                         }
                         if !uma.tags.is_empty() {
@@ -181,13 +220,16 @@ impl StablePage {
                         }
                     });
                 });
-            }
-        });
-        if let Some(id) = clicked {
-            self.selected = Some(id);
-            self.waiting = false;
-            self.confirm_delete = false;
+            });
+        let id = ui.make_persistent_id(("stable_uma", uma.id));
+        let response = ui
+            .interact(frame.response.rect, id, egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.hovered() {
+            let tint = Color32::from_white_alpha(14);
+            ui.painter().rect_filled(frame.response.rect, 8.0, tint);
         }
+        response.clicked()
     }
 
     fn picker(&mut self, ui: &mut egui::Ui, umas: &Trainees) {
@@ -251,7 +293,11 @@ impl StablePage {
             self.art
                 .get(ui.ctx(), art_dir.to_owned(), Icon::Grade(i as u8 + 1))
         });
-        stats_box(ui, &mut edited.stats, &letters);
+        let (ctx, dir) = (ui.ctx().clone(), art_dir.to_owned());
+        let art = &mut self.art;
+        stats_box(ui, &mut edited.stats, |n| {
+            art.get(&ctx, dir.clone(), Icon::Rank(n))
+        });
         if let Some(a) = &edited.aptitudes {
             ui.add_space(4.0);
             aptitude_table(ui, a, &letters);
@@ -513,8 +559,13 @@ impl SkillKinds {
 }
 
 /// The five stats as the game shows them: a green bar with the names, then
-/// each stat's letter and number.
-fn stats_box(ui: &mut egui::Ui, stats: &mut [u16; 5], letters: &[Option<egui::TextureHandle>; 8]) {
+/// each stat's letter and number. `picture` gives a rank's picture, if it has
+/// been downloaded.
+fn stats_box(
+    ui: &mut egui::Ui,
+    stats: &mut [u16; 5],
+    mut picture: impl FnMut(u8) -> Option<egui::TextureHandle>,
+) {
     egui::Frame::new()
         .fill(Color32::from_rgb(252, 251, 249))
         .stroke(Stroke::new(2.0, GREEN))
@@ -529,8 +580,9 @@ fn stats_box(ui: &mut egui::Ui, stats: &mut [u16; 5], letters: &[Option<egui::Te
                     );
                     ui.painter().rect_filled(bar, 0.0, GREEN);
                     let font = FontId::new(12.0, game_font());
+                    let center = bar.center();
                     ui.painter().text(
-                        bar.center(),
+                        center,
                         Align2::CENTER_CENTER,
                         STATS[n],
                         font,
@@ -539,7 +591,7 @@ fn stats_box(ui: &mut egui::Ui, stats: &mut [u16; 5], letters: &[Option<egui::Te
                     ui.add_space(4.0);
                     let rank = ranks::stat_rank(stats[n]);
                     ui.vertical_centered(|ui| {
-                        rank_badge(ui, &rank, letters);
+                        rank_badge(ui, &rank, picture(rank.picture));
                         ui.scope(|ui| {
                             ui.style_mut().override_font_id = Some(FontId::new(17.0, game_font()));
                             ui.visuals_mut().override_text_color = Some(BROWN);
@@ -562,41 +614,20 @@ fn stats_box(ui: &mut egui::Ui, stats: &mut [u16; 5], letters: &[Option<egui::Te
         });
 }
 
-/// A stat's letter: its picture, with a "+" drawn on it, or the rank in text.
-fn rank_badge(ui: &mut egui::Ui, rank: &StatRank, letters: &[Option<egui::TextureHandle>; 8]) {
-    let size = vec2(30.0, 30.0);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let font = FontId::new(15.0, game_font());
-    let texture = rank
-        .letter
-        .and_then(|l| letters.get(usize::from(l) - 1))
-        .and_then(Option::as_ref);
+/// A stat's rank as the game draws it, or in text until it is downloaded.
+fn rank_badge(ui: &mut egui::Ui, rank: &StatRank, texture: Option<egui::TextureHandle>) {
+    let (rect, _) = ui.allocate_exact_size(vec2(34.0, 34.0), egui::Sense::hover());
     match texture {
         Some(texture) => {
             let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            ui.painter()
-                .image(texture.id(), rect.shrink(1.0), uv, Color32::WHITE);
-            if rank.plus {
-                let at = pos2(rect.right() + 2.0, rect.top() + 4.0);
-                let plus = FontId::new(14.0, game_font());
-                ui.painter().text(
-                    at,
-                    Align2::CENTER_CENTER,
-                    "+",
-                    plus,
-                    Color32::from_rgb(235, 90, 70),
-                );
-            }
+            ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
         }
         None => {
+            let font = FontId::new(15.0, game_font());
             let color = Color32::from_rgb(230, 150, 30);
-            ui.painter().text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                &rank.label,
-                font,
-                color,
-            );
+            let at = rect.center();
+            ui.painter()
+                .text(at, Align2::CENTER_CENTER, &rank.label, font, color);
         }
     }
 }

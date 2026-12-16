@@ -1,70 +1,57 @@
 //! The letter the game shows beside a stat, from its value. Ranges are those
-//! listed by fan wikis; the wiki's pictures exist only for G to S, so the
-//! "+" and the ranks above are drawn by the program.
+//! listed by fan sites. The pictures are numbered as the game numbers them:
+//! 0 is G, then each "+" on its own, up to SS+ at 17, and from 18 the ranks
+//! above 1200: UG, UG1 ... UG9, UF, ... US9 at 97.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatRank {
-    /// The letter's picture, 1 (G) to 8 (S), if there is one for it.
-    pub letter: Option<u8>,
-    pub plus: bool,
+    /// Which picture, 0 to 97.
+    pub picture: u8,
     /// The whole rank in text, such as "B+" or "UG3".
     pub label: String,
 }
 
 const LETTERS: [char; 8] = ['G', 'F', 'E', 'D', 'C', 'B', 'A', 'S'];
 
-/// Where each of G to S, and its "+" if it has one, begins.
-const STEPS: [(u16, u8, bool); 17] = [
-    (0, 1, false),
-    (50, 1, true),
-    (100, 2, false),
-    (150, 2, true),
-    (200, 3, false),
-    (250, 3, true),
-    (300, 4, false),
-    (350, 4, true),
-    (400, 5, false),
-    (500, 5, true),
-    (600, 6, false),
-    (700, 6, true),
-    (800, 7, false),
-    (900, 7, true),
-    (1000, 8, false),
-    (1100, 0, false),
-    (1150, 0, true),
+/// Where each of the 18 ranks from G to SS+ begins: 50 wide up to C, then 100
+/// wide up to A+, then 50 wide again.
+const STARTS: [u16; 18] = [
+    0, 50, 100, 150, 200, 250, 300, 350, 400, 500, 600, 700, 800, 900, 1000, 1050, 1100, 1150,
 ];
 
 pub fn stat_rank(value: u16) -> StatRank {
-    if value > 1200 {
-        // UG to US, each in nine steps.
+    let picture = if value > 1200 {
+        // UG to US, each in ten steps.
         let over = value - 1201;
         let group = usize::from(over / 100).min(7);
-        let step = (over % 100) / 11;
-        let mut label = format!("U{}", LETTERS[group]);
-        if step > 0 {
-            label += &step.to_string();
-        }
-        return StatRank {
-            letter: None,
-            plus: false,
-            label,
-        };
-    }
-    let &(_, letter, plus) = STEPS.iter().rfind(|s| value >= s.0).unwrap_or(&STEPS[0]);
-    if letter == 0 {
-        let label = if plus { "SS+" } else { "SS" };
-        return StatRank {
-            letter: None,
-            plus: false,
-            label: label.to_owned(),
-        };
-    }
-    let name = LETTERS[usize::from(letter) - 1];
+        18 + 10 * group as u8 + ((over % 100) / 10) as u8
+    } else {
+        STARTS.iter().rposition(|&s| value >= s).unwrap_or(0) as u8
+    };
     StatRank {
-        letter: Some(letter),
-        plus,
-        label: format!("{name}{}", if plus { "+" } else { "" }),
+        picture,
+        label: label(picture),
     }
+}
+
+fn label(picture: u8) -> String {
+    if picture >= 18 {
+        let group = usize::from(picture - 18) / 10;
+        let step = (picture - 18) % 10;
+        let number = if step > 0 {
+            step.to_string()
+        } else {
+            String::new()
+        };
+        return format!("U{}{number}", LETTERS[group]);
+    }
+    // 0 to 15 go G, G+, F, F+ ... S, S+, two to a letter.
+    let (letter, plus) = match picture {
+        0..=15 => (LETTERS[usize::from(picture) / 2], picture % 2 == 1),
+        16 => return "SS".into(),
+        _ => return "SS+".into(),
+    };
+    format!("{letter}{}", if plus { "+" } else { "" })
 }
 
 #[cfg(test)]
@@ -86,20 +73,25 @@ mod tests {
             (500, "C+"),
             (999, "A+"),
             (1000, "S"),
-            (1099, "S"),
+            (1049, "S"),
+            (1050, "S+"),
+            (1099, "S+"),
             (1100, "SS"),
             (1149, "SS"),
             (1150, "SS+"),
             (1200, "SS+"),
             (1201, "UG"),
+            (1211, "UG1"),
             (1300, "UG9"),
             (1301, "UF"),
             (2000, "US9"),
         ] {
             assert_eq!(stat_rank(value).label, label, "{value}");
         }
-        assert_eq!(stat_rank(712).letter, Some(6));
-        assert!(stat_rank(712).plus);
-        assert_eq!(stat_rank(1100).letter, None);
+        assert_eq!(stat_rank(0).picture, 0);
+        assert_eq!(stat_rank(712).picture, 11);
+        assert_eq!(stat_rank(1200).picture, 17);
+        assert_eq!(stat_rank(1201).picture, 18);
+        assert_eq!(stat_rank(2000).picture, 97);
     }
 }
