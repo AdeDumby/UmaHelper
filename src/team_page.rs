@@ -11,8 +11,9 @@ use eframe::egui::{self, vec2};
 use crate::{
     cards,
     scroll::LeftScroll,
+    stable::StableUma,
     team::{self, PER_RACE, RACES, Team},
-    trainees::{GROUPS, Trainee, Trainees, grade},
+    trainees::{Aptitudes, GROUPS, Trainees, grade},
 };
 
 const ROW: f32 = 60.0;
@@ -26,8 +27,6 @@ pub struct TeamPage {
     team: Team,
     /// The race being picked for; `None` for any with room.
     race: Option<usize>,
-    /// Also list those without an A for the race.
-    anyone: bool,
     search: String,
     status: String,
     textures: HashMap<u32, egui::TextureHandle>,
@@ -50,16 +49,16 @@ impl TeamPage {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, umas: &Trainees) {
+    pub fn show(&mut self, ui: &mut egui::Ui, umas: &Trainees, stable: &[StableUma]) {
         let before = self.team.clone();
-        self.races(ui, umas);
+        self.races(ui, umas, stable);
         ui.heading("Team Trials");
         self.choices(ui);
         if !self.status.is_empty() {
             ui.colored_label(ui.visuals().warn_fg_color, &self.status);
         }
         ui.separator();
-        self.list(ui, umas);
+        self.list(ui, umas, stable);
 
         if self.team != before {
             self.status.clear();
@@ -86,73 +85,72 @@ impl TeamPage {
         ui.horizontal(|ui| {
             let field = egui::TextEdit::singleline(&mut self.search).hint_text("Search a name");
             ui.add(field.desired_width(200.0));
-            ui.checkbox(&mut self.anyone, "Also those below A");
         });
     }
 
-    /// Those who can still be picked.
-    fn list(&mut self, ui: &mut egui::Ui, umas: &Trainees) {
+    /// Every Uma of the Stable, with a button for each race she could go to.
+    fn list(&mut self, ui: &mut egui::Ui, umas: &Trainees, stable: &[StableUma]) {
         let open: Vec<usize> = match self.race {
             Some(race) => vec![race],
             None => (0..RACES.len()).filter(|&r| self.team.open(r)).collect(),
         };
-        if open.is_empty() {
-            ui.label("The team is full.");
+        if stable.is_empty() {
+            ui.label("Your Stable is empty. Add your Umas there first.");
             return;
         }
         let search = self.search.to_lowercase();
-        let mine = |t: &Trainee| umas.mine.get(&t.id).copied().filter(|u| u.owned);
+        let name_of = |u: &StableUma| {
+            umas.get(u.trainee).map_or_else(
+                || "Unknown".to_owned(),
+                |t| format!("{} {}", t.name, t.title),
+            )
+        };
+        let aptitudes = |u: &StableUma| u.aptitudes.or_else(|| umas.get(u.trainee)?.aptitudes);
         // Her grades for a race, the weaker of the two first.
-        let grades = |t: &Trainee, race: usize| {
+        let grades = |u: &StableUma, race: usize| {
             let (_, track, distance) = RACES[race];
-            t.aptitudes.map_or((0, 0), |a| {
+            aptitudes(u).map_or((0, 0), |a| {
                 let (t, d) = (a.track[track], a.distance[distance]);
                 (t.min(d), t.max(d))
             })
         };
-        let fits = |t: &Trainee, race: usize| {
-            self.anyone || t.aptitudes.is_some_and(|a| team::suited(&a, race))
-        };
-        let mut listed: Vec<&Trainee> = umas
-            .released()
-            .filter(|t| mine(t).is_some())
-            .filter(|t| !self.team.has(umas, t.character()))
-            .filter(|t| open.iter().any(|&r| fits(t, r)))
-            .filter(|t| {
-                format!("{} {}", t.name, t.title)
-                    .to_lowercase()
-                    .contains(&search)
-            })
+        let mut listed: Vec<&StableUma> = stable
+            .iter()
+            .filter(|u| name_of(u).to_lowercase().contains(&search))
             .collect();
-        listed.sort_by_cached_key(|t| {
-            let best = open.iter().map(|&r| grades(t, r)).max();
-            let strength = mine(t).map(|u| (u.stars, u.potential));
-            (std::cmp::Reverse((best, strength)), t.name.clone())
+        listed.sort_by_cached_key(|u| {
+            let best = open.iter().map(|&r| grades(u, r)).max();
+            (std::cmp::Reverse(best), name_of(u))
         });
         if listed.is_empty() {
-            ui.label("Nobody left who suits. Tick \"Also those below A\" to see the rest.");
+            ui.label("Nobody by that name.");
             return;
         }
 
-        // What each row offers, worked out before the team can change.
-        let offers: Vec<Vec<usize>> = listed
-            .iter()
-            .map(|t| open.iter().copied().filter(|&r| fits(t, r)).collect())
-            .collect();
         let mut chosen = None;
         let mut scroll = std::mem::take(&mut self.scroll);
         scroll.show_rows(ui, ROW, listed.len(), |ui, range| {
             for n in range {
-                let trainee = listed[n];
+                let uma = listed[n];
+                let character = umas.get(uma.trainee).map(|t| t.character());
+                let used = character.is_some_and(|c| self.team.has(umas, c));
+                let apt = aptitudes(uma);
                 ui.allocate_ui(vec2(ui.available_width(), ROW), |ui| {
                     ui.horizontal(|ui| {
-                        self.portrait(ui, umas, trainee.id, PORTRAIT);
+                        self.portrait(ui, umas, uma.trainee, PORTRAIT);
                         ui.vertical(|ui| {
-                            ui.label(format!("{} {}", trainee.name, trainee.title));
+                            let name = egui::RichText::new(name_of(uma));
+                            let name = if used { name.weak() } else { name };
+                            ui.label(name);
                             ui.horizontal(|ui| {
-                                for &race in &offers[n] {
+                                if used {
+                                    ui.weak("Already in the team");
+                                    return;
+                                }
+                                for &race in &open {
                                     let (name, track, distance) = RACES[race];
-                                    let label = trainee.aptitudes.map_or_else(
+                                    let fits = apt.is_some_and(|a| team::suited(&a, race));
+                                    let label = apt.map_or_else(
                                         || format!("+ {name}"),
                                         |a| {
                                             let t = grade(a.track[track]);
@@ -160,9 +158,11 @@ impl TeamPage {
                                             format!("+ {name} {t}/{d}")
                                         },
                                     );
+                                    let label = egui::RichText::new(label);
+                                    let label = if fits { label } else { label.weak() };
                                     let hint = format!("{} / {name}", GROUPS[0].1[track]);
                                     if ui.button(label).on_hover_text(hint).clicked() {
-                                        chosen = Some((race, trainee.id));
+                                        chosen = Some((race, uma.id, uma.trainee, apt));
                                     }
                                 }
                             });
@@ -173,8 +173,8 @@ impl TeamPage {
         });
         self.scroll = scroll;
 
-        if let Some((race, id)) = chosen
-            && self.team.add(umas, race, id)
+        if let Some((race, id, trainee, apt)) = chosen
+            && self.team.add(umas, race, trainee, Some(id), apt.as_ref())
             && self.race == Some(race)
             && !self.team.open(race)
         {
@@ -186,7 +186,7 @@ impl TeamPage {
     }
 
     /// The right column: the team, race by race.
-    fn races(&mut self, ui: &mut egui::Ui, umas: &Trainees) {
+    fn races(&mut self, ui: &mut egui::Ui, umas: &Trainees, stable: &[StableUma]) {
         egui::Panel::right("team_panel")
             .exact_size(360.0)
             .resizable(false)
@@ -208,20 +208,23 @@ impl TeamPage {
                     .show(ui, |ui| {
                         for race in 0..RACES.len() {
                             ui.separator();
-                            self.one_race(ui, umas, race);
+                            self.one_race(ui, umas, stable, race);
                         }
                     });
             });
     }
 
-    fn one_race(&mut self, ui: &mut egui::Ui, umas: &Trainees, race: usize) {
+    fn one_race(&mut self, ui: &mut egui::Ui, umas: &Trainees, stable: &[StableUma], race: usize) {
         let (name, ..) = RACES[race];
         ui.strong(name);
         let members = self.team.race(race).to_vec();
         let mut removed = None;
         for (place, member) in members.iter().enumerate() {
             let trainee = umas.get(member.trainee);
-            let aptitudes = trainee.and_then(|t| t.aptitudes);
+            let aptitudes: Option<Aptitudes> = member
+                .uma
+                .and_then(|id| stable.iter().find(|u| u.id == id)?.aptitudes)
+                .or_else(|| trainee.and_then(|t| t.aptitudes));
             ui.horizontal(|ui| {
                 self.portrait(ui, umas, member.trainee, SMALL);
                 let called = trainee.map_or("?", |t| &t.name);

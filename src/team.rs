@@ -22,6 +22,9 @@ pub struct Member {
     pub trainee: u32,
     /// Running style, counting from Front.
     pub style: usize,
+    /// The Stable Uma it is, when picked from there.
+    #[serde(default)]
+    pub uma: Option<u64>,
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,7 +71,14 @@ impl Team {
     }
 
     /// Returns false if the race is full or she is already in the team.
-    pub fn add(&mut self, umas: &Trainees, race: usize, trainee: u32) -> bool {
+    pub fn add(
+        &mut self,
+        umas: &Trainees,
+        race: usize,
+        trainee: u32,
+        uma: Option<u64>,
+        aptitudes: Option<&Aptitudes>,
+    ) -> bool {
         let Some(her) = umas.get(trainee) else {
             return false;
         };
@@ -77,7 +87,8 @@ impl Team {
         }
         self.races[race].push(Member {
             trainee,
-            style: best_style(her.aptitudes.as_ref()),
+            style: best_style(aptitudes.or(her.aptitudes.as_ref())),
+            uma,
         });
         true
     }

@@ -37,8 +37,9 @@ Then drop or paste a screenshot.
   Bonus against the suggested 34%) and the skills they can give. One card you do not own can be added
   as borrowed, at full limit break. As in the game, no Uma can appear twice (group cards count everyone on them), and none of the
   trainee herself. Up to ten decks can be saved for each Uma, in the **Saved** tab.
-- **Team** plans a Team Trials team of three per race (Sprint, Mile, Medium, Long, Dirt). Anyone
-  picked leaves the list, in every outfit, and full races stop being offered.
+- **Team** plans a Team Trials team of three per race (Sprint, Mile, Medium, Long, Dirt). The left
+  side lists every Uma of your Stable with a button per race (greyed when she isn't A in both); a
+  character already in the team can't be picked again, in any outfit, and full races stop being offered.
 - **Stable** keeps your own trained Umas: pick who she is, drop or paste her screenshots (several if needed), then tag her (Parent, Team Trials, Race, or your own), and fill in stats and skills. The stats and aptitudes are shown as the game shows them, with their letters. Skills are grouped as unique (with a level), character-specific, inherited uniques and general; hover a name for its text. Screenshots of the game's Umamusume Details screen are read automatically: stats, aptitudes and the skill list (scroll and send more screenshots to get them all). Reading numbers and skill names needs [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) installed on Windows. The Umas page is now called **Uma Bank**. The **Inspiration** tab is read too: each spark (blue stat, pink aptitude, green unique skill, white skill/race) with its 1–3 stars, for the Uma herself and for each parent, who is told from her unique skill.
 - **Race** (simulator, first step) picks a racecourse, surface, course and conditions from the game's database and draws a 2D map: phases, slopes, corners and straights, with a hover cursor. Pick an **Entrant** from your Stable to see whether her aptitudes are A or better for the course, how her stats compare with minimums you set, and how many of her skills (with unique skills' levels) can activate there. Corners and slopes are only entered for the Champions Meeting courses so far (the database lacks them).
 - **Train**, at the bottom of the sidebar, counts down the 50 minutes of an independent training and

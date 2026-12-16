@@ -762,7 +762,7 @@ impl eframe::App for App {
                 }
                 Page::Team => {
                     if let Ok(data) = &self.data {
-                        self.team_page.show(ui, &data.umas);
+                        self.team_page.show(ui, &data.umas, self.stable_page.umas());
                     }
                 }
                 Page::Deck => {
