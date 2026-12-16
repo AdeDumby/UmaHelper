@@ -23,6 +23,8 @@ const BAR: f32 = 792.0;
 /// Where each stat's number is: left of the first, distance to the next, width,
 /// top and bottom.
 const STAT_X: (f32, f32, f32) = (91.0, 150.9, 78.0);
+/// How much further left than three digits a stat's cell starts.
+const LEAD: f32 = 11.0;
 const STAT_Y: (f32, f32) = (345.0, 394.0);
 /// Centres of the grades, by column and by row: track, distance, style.
 const GRADE_X: [f32; 4] = [295.0, 437.0, 580.0, 722.0];
@@ -195,10 +197,17 @@ fn hide_window(_: &mut Command) {}
 
 fn stats(shot: &RgbaImage, panel: &Panel, tesseract: &Tesseract) -> Option<[u16; 5]> {
     let cell = |n: usize| {
-        let x = STAT_X.0 + STAT_X.1 * n as f32;
-        let (x, y, w, h) = panel.rect(x, STAT_Y.0, x + STAT_X.2, STAT_Y.1);
+        // Four digits start further left than three, so start a little early.
+        let x = STAT_X.0 - LEAD + STAT_X.1 * n as f32;
+        let (x, y, w, h) = panel.rect(x, STAT_Y.0, x + STAT_X.2 + LEAD, STAT_Y.1);
         let crop = imageops::crop_imm(shot, x, y, w, h).to_image();
-        let gray = imageops::grayscale(&crop);
+        // The digits are brown, which keeps out the blue, purple and green of
+        // the rank picture beside them, and its orange.
+        let gray = GrayImage::from_fn(crop.width(), crop.height(), |x, y| {
+            let [r, g, b, _] = crop.get_pixel(x, y).0;
+            let brown = r > b.saturating_add(30) && r < 222 && g < 175 && b < 130;
+            Luma([if brown { 0 } else { 255 }])
+        });
         let factor = (3.0 / panel.scale).max(1.0);
         imageops::resize(
             &gray,
@@ -632,6 +641,19 @@ mod tests {
         assert_eq!(letter_grade(&letter([220, 100, 140])), 6);
         assert_eq!(letter_grade(&letter([120, 130, 220])), 2);
         assert_eq!(letter_grade(&letter([150, 150, 150])), 1);
+    }
+
+    #[test]
+    #[ignore = "needs UMAHELPER_ONE_SHOT, UMAHELPER_MDB and Tesseract"]
+    fn one_screenshot() {
+        let Ok(path) = env::var("UMAHELPER_ONE_SHOT") else {
+            return;
+        };
+        let db = rusqlite::Connection::open(env::var("UMAHELPER_MDB").unwrap()).unwrap();
+        let skills = crate::skills::read(&db).unwrap();
+        let shot = image::open(path).unwrap().into_rgba8();
+        let reading = read(&shot, &skills).unwrap();
+        println!("{reading:?}");
     }
 
     /// The two real screenshots of the same Uma, scrolled differently.

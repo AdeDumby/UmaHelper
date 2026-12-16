@@ -209,7 +209,7 @@ impl UmasPage {
                         let letter = Icon::Grade(i as u8 + 1);
                         self.art.get(ui.ctx(), art_dir.to_owned(), letter)
                     });
-                    aptitude_table(ui, aptitudes, &letters);
+                    let _ = aptitude_table(ui, aptitudes, &letters);
                     ui.separator();
                 }
 
@@ -342,13 +342,14 @@ pub fn aptitude_table(
     ui: &mut egui::Ui,
     aptitudes: &Aptitudes,
     letters: &[Option<egui::TextureHandle>; 8],
-) {
+) -> Option<(usize, usize)> {
     const ROW: f32 = 28.0;
     const BETWEEN: f32 = 5.0;
     const LABEL: f32 = 66.0;
     let brown = Color32::from_rgb(121, 64, 22);
     let border = Stroke::new(1.5, Color32::from_rgb(222, 212, 198));
     let font = FontId::new(12.0, game_font());
+    let mut clicked = None;
 
     egui::Frame::new()
         .fill(Color32::from_rgb(252, 251, 249))
@@ -356,7 +357,9 @@ pub fn aptitude_table(
         .inner_margin(egui::Margin::symmetric(6, 8))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = BETWEEN;
-            for ((label, names), grades) in GROUPS.iter().zip(aptitudes.groups()) {
+            for (group, ((label, names), grades)) in
+                GROUPS.iter().zip(aptitudes.groups()).enumerate()
+            {
                 let width = ui.available_width();
                 let (row, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
                 let painter = ui.painter();
@@ -368,6 +371,10 @@ pub fn aptitude_table(
                 for (i, (name, &value)) in names.iter().zip(grades).enumerate() {
                     let left = row.left() + LABEL + i as f32 * (each + BETWEEN);
                     let place = Rect::from_min_size(pos2(left, row.top()), vec2(each, ROW));
+                    let id = ui.make_persistent_id(("aptitude", group, i));
+                    if ui.interact(place, id, Sense::click()).clicked() {
+                        clicked = Some((group, i));
+                    }
                     painter.rect(place, 6.0, Color32::WHITE, border, StrokeKind::Inside);
                     let letter = vec2(17.0, 17.0);
                     let drawn = vec2(23.0, 23.0);
@@ -389,6 +396,7 @@ pub fn aptitude_table(
                 }
             }
         });
+    clicked
 }
 
 /// Five stars, each a little over its neighbour as in the game.

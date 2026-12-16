@@ -58,8 +58,13 @@ impl StableUma {
         if let Some(stats) = reading.stats {
             self.stats = stats;
         }
-        if reading.aptitudes.is_some() && reading.stats.is_some() {
-            self.aptitudes = reading.aptitudes;
+        // They are read from colours, so a screen that isn't the details one
+        // (every grade G) is left out.
+        if let Some(a) = reading
+            .aptitudes
+            .filter(|a| a.groups().iter().any(|g| g.iter().any(|&v| v > 1)))
+        {
+            self.aptitudes = Some(a);
         }
         for block in &reading.blocks {
             if block.own {

@@ -301,9 +301,22 @@ impl StablePage {
         stats_box(ui, &mut edited.stats, |n| {
             art.get(&ctx, dir.clone(), Icon::Rank(n))
         });
-        if let Some(a) = &edited.aptitudes {
+        // Hers differ from the outfit's, so until a screenshot says otherwise
+        // she starts with the outfit's, which can be set by hand.
+        if edited.aptitudes.is_none() {
+            edited.aptitudes = umas.get(edited.trainee).and_then(|t| t.aptitudes);
+        }
+        if let Some(a) = &mut edited.aptitudes {
             ui.add_space(4.0);
-            aptitude_table(ui, a, &letters);
+            if let Some((group, i)) = aptitude_table(ui, a, &letters) {
+                let grades: &mut [u8] = match group {
+                    0 => &mut a.track,
+                    1 => &mut a.distance,
+                    _ => &mut a.style,
+                };
+                // G (1) up to S (8), and round again.
+                grades[i] = grades[i] % 8 + 1;
+            }
         }
         ui.separator();
         self.spark_editor(ui, &mut edited, umas, skills);
