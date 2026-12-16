@@ -207,6 +207,7 @@ impl Downloads {
     }
 }
 
+const BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
 const AGENT: &str = "UmaHelper (github.com/AdeDumby/UmaHelper)";
 
 fn fetch_events(to: &Path) -> Result<()> {
@@ -221,7 +222,15 @@ fn fetch_events(to: &Path) -> Result<()> {
 }
 
 fn fetch(url: &str, to: &Path) -> Result<()> {
-    let mut response = ureq::get(url).header("User-Agent", AGENT).call()?;
+    let mut response = match ureq::get(url).header("User-Agent", AGENT).call() {
+        Ok(response) => response,
+        // Some picture hosts only serve what looks like a browser.
+        Err(_) => ureq::get(url)
+            .header("User-Agent", BROWSER)
+            .header("Referer", "https://gametora.com/")
+            .header("Accept", "image/png,image/*;q=0.8")
+            .call()?,
+    };
     let bytes = response
         .body_mut()
         .with_config()

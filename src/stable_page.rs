@@ -15,7 +15,7 @@ use crate::{
     skills::{self as skill_list, Skills},
     sparks::{self, Kind as SparkKind, Spark},
     stable::{STATS, Stable, StableUma, TAGS},
-    textures::game_font,
+    textures::{Texture, Textures, game_font},
     trainees::Trainees,
     uma_reader::{self, Reading},
     umas_page::aptitude_table,
@@ -44,6 +44,7 @@ pub struct StablePage {
     skill_search: String,
     tag_input: String,
     new_spark: (SparkKind, String),
+    ui_textures: Textures,
     status: String,
     textures: HashMap<String, egui::TextureHandle>,
     art: Art,
@@ -466,9 +467,13 @@ impl StablePage {
         umas: &Trainees,
         skills: &Skills,
     ) {
+        let stars = (
+            self.ui_textures.get(ui.ctx(), Texture::StarFull),
+            self.ui_textures.get(ui.ctx(), Texture::StarEmpty),
+        );
         ui.strong("Sparks");
         ui.small("Click a spark to change its stars; right-click removes it.");
-        spark_rows(ui, &mut uma.sparks, skills);
+        spark_rows(ui, &mut uma.sparks, skills, &stars);
         self.add_spark(ui, &mut uma.sparks);
         // Each parent is told from her unique skill.
         for parent in &mut uma.parents {
@@ -511,7 +516,7 @@ impl StablePage {
                     removed = Some(n);
                 }
             });
-            spark_rows(ui, &mut parent.sparks, skills);
+            spark_rows(ui, &mut parent.sparks, skills, &stars);
         }
         if let Some(n) = removed {
             uma.parents.remove(n);
@@ -756,7 +761,11 @@ fn describe(reading: &Reading, skills: &Skills) -> String {
 }
 
 /// A spark as the game draws it: a coloured box with its stars.
-fn spark_chip(ui: &mut egui::Ui, spark: &Spark) -> egui::Response {
+fn spark_chip(
+    ui: &mut egui::Ui,
+    spark: &Spark,
+    stars: &(egui::TextureHandle, egui::TextureHandle),
+) -> egui::Response {
     let [r, g, b] = spark.kind.color();
     let fill = Color32::from_rgb(r, g, b);
     let ink = if spark.kind == SparkKind::White {
@@ -766,7 +775,7 @@ fn spark_chip(ui: &mut egui::Ui, spark: &Spark) -> egui::Response {
     };
     let font = FontId::proportional(13.0);
     let galley = ui.painter().layout_no_wrap(spark.name.clone(), font, ink);
-    let size = vec2(galley.size().x.max(60.0) + 16.0, galley.size().y + 22.0);
+    let size = vec2(galley.size().x.max(56.0) + 16.0, galley.size().y + 22.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let fill = if response.hovered() {
         fill.gamma_multiply(0.9)
@@ -776,26 +785,31 @@ fn spark_chip(ui: &mut egui::Ui, spark: &Spark) -> egui::Response {
     ui.painter().rect_filled(rect, 6.0, fill);
     ui.painter()
         .galley(rect.left_top() + vec2(8.0, 3.0), galley, ink);
-    for n in 0..3 {
-        let centre = pos2(rect.left() + 14.0 + 13.0 * n as f32, rect.bottom() - 9.0);
-        if n < spark.stars {
-            ui.painter()
-                .circle_filled(centre, 5.0, Color32::from_rgb(255, 190, 20));
-        } else {
-            ui.painter()
-                .circle_stroke(centre, 4.5, Stroke::new(1.0, Color32::from_gray(150)));
-        }
+    let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    for n in 0..3u8 {
+        let star = if n < spark.stars { &stars.0 } else { &stars.1 };
+        let at = pos2(
+            rect.left() + 8.0 + 15.0 * f32::from(n),
+            rect.bottom() - 17.0,
+        );
+        let target = egui::Rect::from_min_size(at, vec2(14.0, 14.0));
+        ui.painter().image(star.id(), target, uv, Color32::WHITE);
     }
     response
 }
 
 /// All the sparks of one Uma or parent, ordered blue, pink, green, white.
-fn spark_rows(ui: &mut egui::Ui, list: &mut Vec<Spark>, skills: &Skills) {
+fn spark_rows(
+    ui: &mut egui::Ui,
+    list: &mut Vec<Spark>,
+    skills: &Skills,
+    stars: &(egui::TextureHandle, egui::TextureHandle),
+) {
     list.sort_by_key(|s| SparkKind::ALL.iter().position(|&k| k == s.kind));
     let mut removed = None;
     ui.horizontal_wrapped(|ui| {
         for (n, spark) in list.iter_mut().enumerate() {
-            let mut response = spark_chip(ui, spark);
+            let mut response = spark_chip(ui, spark, stars);
             if let Some(skill) = spark.skill.and_then(|id| skills.get(&id)) {
                 response = response.on_hover_text(&skill.description);
             }
