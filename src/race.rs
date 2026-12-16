@@ -3,6 +3,8 @@
 //! condition about the course holds. What depends on the other runners is
 //! taken to be possible.
 
+use crate::layouts::Layout;
+
 pub struct Race {
     pub id: u16,
     pub name: &'static str,
@@ -47,24 +49,15 @@ pub const RACES: &[Race] = &[Race {
     downhill: &[(542, 1023)],
 }];
 
-/// Where a course's corners and slopes are, in metres.
-#[derive(Clone, Copy, Debug)]
-pub struct Layout {
-    /// Start, end and number of each corner; the last is the final corner.
-    pub corners: &'static [(u32, u32, u32)],
-    pub uphill: &'static [(u32, u32)],
-    pub downhill: &'static [(u32, u32)],
-}
-
 /// The layout of a course that has been entered, if it has.
 pub fn layout_of(track_id: u32, meters: u32, track: usize) -> Option<Layout> {
     let race = RACES
         .iter()
         .find(|r| r.track_id == track_id && r.meters == meters && r.track == track)?;
     Some(Layout {
-        corners: race.corners,
-        uphill: race.uphill,
-        downhill: race.downhill,
+        corners: race.corners.to_vec(),
+        uphill: race.uphill.to_vec(),
+        downhill: race.downhill.to_vec(),
     })
 }
 

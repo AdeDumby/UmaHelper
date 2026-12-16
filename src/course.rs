@@ -3,7 +3,10 @@
 use anyhow::Result;
 use rusqlite::Connection;
 
-use crate::race;
+use crate::{
+    layouts::{Layout, Layouts},
+    race,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Course {
@@ -72,9 +75,13 @@ impl Course {
         }
     }
 
-    /// Where its corners and slopes are, if that has been entered.
-    pub fn shape(&self) -> Option<race::Layout> {
-        race::layout_of(self.track_id, self.meters, usize::from(self.dirt))
+    /// Where its corners and slopes are: from the downloaded course data, or
+    /// failing that what has been entered by hand.
+    pub fn shape(&self, layouts: &Layouts) -> Option<Layout> {
+        layouts
+            .get(self.id)
+            .cloned()
+            .or_else(|| race::layout_of(self.track_id, self.meters, usize::from(self.dirt)))
     }
 }
 
@@ -126,13 +133,14 @@ mod tests {
         assert_eq!(nakayama.track, "Nakayama");
         assert_eq!((nakayama.class(), nakayama.surface()), ("Medium", "Turf"));
         assert_eq!(nakayama.layout_name(), Some("Inner"));
-        assert!(nakayama.shape().is_some());
+        let none = Layouts::default();
+        assert!(nakayama.shape(&none).is_some());
         assert!(
             courses
                 .iter()
                 .find(|c| c.id == 10508)
                 .unwrap()
-                .shape()
+                .shape(&none)
                 .is_none()
         );
     }

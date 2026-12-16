@@ -1,7 +1,10 @@
 //! The "Race Simulator" page. For now: pick a course and its conditions and
 //! see the race laid out as a map, with its phases, slopes and corners.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc,
+};
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
 
@@ -9,6 +12,7 @@ use crate::{
     cards,
     course::{self, Course},
     deck::{self, Build, Suits},
+    layouts::{self, Layout, Layouts},
     skills::Skills,
     stable::{STATS, StableUma},
     team,
@@ -27,6 +31,7 @@ const PHASES: [(&str, Color32); 4] = [
     ("Late-Race", Color32::from_rgb(240, 150, 40)),
     ("Last Spurt", Color32::from_rgb(235, 80, 100)),
 ];
+const LAYOUT_FILE: &str = "course_data.json";
 const UP: Color32 = Color32::from_rgb(225, 70, 70);
 const DOWN: Color32 = Color32::from_rgb(70, 110, 220);
 
@@ -45,6 +50,13 @@ pub struct SimulatorPage {
     /// The stats she should have, in the order of `STATS`.
     minimums: [u16; 5],
     minimums_file: PathBuf,
+    layouts: Layouts,
+    /// The download of the course data, while it runs.
+    fetching: Option<mpsc::Receiver<Result<(), String>>>,
+    /// Why the last download failed.
+    fetch_error: String,
+    /// Whether a download has been tried since the app started.
+    fetched: bool,
 }
 
 impl SimulatorPage {
@@ -53,6 +65,7 @@ impl SimulatorPage {
         Self {
             minimums: cards::load(&file).unwrap_or_default(),
             minimums_file: file,
+            layouts: Layouts::open(&dir.join(LAYOUT_FILE)),
             ..Self::default()
         }
     }
@@ -66,6 +79,10 @@ impl Default for SimulatorPage {
             style: None,
             minimums: [0; 5],
             minimums_file: PathBuf::new(),
+            layouts: Layouts::default(),
+            fetching: None,
+            fetch_error: String::new(),
+            fetched: false,
             // Nakayama 2000m turf, as in the current Champions Meeting.
             course: 10504,
             track_id: 10005,
@@ -97,9 +114,38 @@ impl SimulatorPage {
         skills: &Skills,
     ) {
         let courses = self.courses.get_or_insert_with(|| load(dir)).clone();
+        self.course_data(ui.ctx(), dir);
         egui::ScrollArea::vertical().show(ui, |ui| {
             self.page(ui, courses, stable, umas, skills);
         });
+    }
+
+    /// Fetches the corners and slopes once, and takes them in when they come.
+    fn course_data(&mut self, ctx: &egui::Context, dir: &Path) {
+        let file = dir.join(LAYOUT_FILE);
+        if let Some(receive) = &self.fetching
+            && let Ok(result) = receive.try_recv()
+        {
+            self.fetching = None;
+            match result {
+                Ok(()) => {
+                    self.layouts = Layouts::open(&file);
+                    self.fetch_error.clear();
+                }
+                Err(e) => self.fetch_error = e,
+            }
+        }
+        if self.fetching.is_none() && !self.fetched && self.layouts.is_empty() {
+            self.fetched = true;
+            let (send, receive) = mpsc::channel();
+            self.fetching = Some(receive);
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let result = layouts::fetch(&file).map_err(|e| format!("{e:#}"));
+                let _ = send.send(result);
+                ctx.request_repaint();
+            });
+        }
     }
 
     fn page(
@@ -138,13 +184,26 @@ impl SimulatorPage {
             conditions.join(", "),
         );
         ui.label(egui::RichText::new(title).size(18.0).strong());
-        if course.shape().is_none() {
-            let note = "Corners and slopes of this course haven't been entered yet, \
-                        so only its phases are shown.";
-            ui.weak(note);
+        let shape = course.shape(&self.layouts);
+        if shape.is_none() {
+            if self.fetching.is_some() {
+                ui.weak("Fetching the corners and slopes...");
+            } else if !self.fetch_error.is_empty() {
+                let error = format!(
+                    "Couldn't fetch the corners and slopes: {}",
+                    self.fetch_error
+                );
+                ui.colored_label(ui.visuals().warn_fg_color, error);
+                if ui.button("Try again").clicked() {
+                    self.fetched = false;
+                    self.fetch_error.clear();
+                }
+            } else {
+                ui.weak("This course isn't in the online data, so only its phases are shown.");
+            }
         }
         ui.add_space(8.0);
-        map(ui, course);
+        map(ui, course, shape.as_ref());
         ui.add_space(12.0);
         self.entrant(ui, course, stable, umas, skills);
     }
@@ -432,8 +491,8 @@ fn phase_edges(meters: u32) -> [u32; 5] {
 }
 
 /// The parts of the course in order: corners, and the straights between.
-fn segments(course: &Course) -> Vec<(u32, u32, String)> {
-    let Some(shape) = course.shape() else {
+fn segments(course: &Course, shape: Option<&Layout>) -> Vec<(u32, u32, String)> {
+    let Some(shape) = shape else {
         return Vec::new();
     };
     let mut parts = Vec::new();
@@ -457,7 +516,7 @@ fn segments(course: &Course) -> Vec<(u32, u32, String)> {
     parts
 }
 
-fn map(ui: &mut egui::Ui, course: &Course) {
+fn map(ui: &mut egui::Ui, course: &Course, shape: Option<&Layout>) {
     let width = (ui.available_width() - 16.0).max(300.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 250.0), Sense::hover());
     let painter = ui.painter_at(rect.expand(2.0));
@@ -490,10 +549,14 @@ fn map(ui: &mut egui::Ui, course: &Course) {
     }
 
     // Slopes.
-    let shape = course.shape();
     for (list, color, text, up) in [
-        (shape.map(|s| s.uphill), UP, "Uphill ↑", true),
-        (shape.map(|s| s.downhill), DOWN, "Downhill ↓", false),
+        (shape.map(|s| s.uphill.as_slice()), UP, "Uphill ↑", true),
+        (
+            shape.map(|s| s.downhill.as_slice()),
+            DOWN,
+            "Downhill ↓",
+            false,
+        ),
     ] {
         for &(from, to) in list.unwrap_or_default() {
             let top = if up { 84.0 } else { 98.0 };
@@ -507,13 +570,13 @@ fn map(ui: &mut egui::Ui, course: &Course) {
     }
 
     // Corners and straights.
-    let parts = segments(course);
+    let parts = segments(course, shape);
     if parts.is_empty() {
         let part = strip(130.0, 44.0, 0, meters);
         painter.rect_filled(part, 4.0, Color32::from_gray(60));
         label(
             part.center(),
-            "Corners not entered",
+            "No corner data for this course",
             14.0,
             Color32::from_gray(190),
         );
@@ -590,10 +653,10 @@ fn map(ui: &mut egui::Ui, course: &Course) {
         }
         if let Some(shape) = shape {
             let within = |list: &[(u32, u32)]| list.iter().any(|s| m >= s.0 && m < s.1);
-            if within(shape.uphill) {
+            if within(&shape.uphill) {
                 tip.push("Uphill".to_owned());
             }
-            if within(shape.downhill) {
+            if within(&shape.downhill) {
                 tip.push("Downhill".to_owned());
             }
         }
