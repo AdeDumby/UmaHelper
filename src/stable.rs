@@ -1,7 +1,7 @@
 //! The player's own Umas: the ones they've trained, with stats, skills, tags
 //! and the screenshots they were made from.
 
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 use anyhow::{Context, Result};
 use image::RgbaImage;
@@ -33,6 +33,9 @@ pub struct StableUma {
     pub aptitudes: Option<Aptitudes>,
     /// Skill ids.
     pub skills: Vec<u32>,
+    /// The level some skills have, by skill id; unique skills especially.
+    #[serde(default)]
+    pub levels: BTreeMap<u32, u8>,
     /// File names, in the stable's screenshot folder.
     pub shots: Vec<String>,
     pub note: String,
@@ -48,6 +51,7 @@ impl StableUma {
         if reading.aptitudes.is_some() && reading.stats.is_some() {
             self.aptitudes = reading.aptitudes;
         }
+        self.levels.extend(&reading.levels);
         for &skill in &reading.skills {
             if !self.skills.contains(&skill) {
                 self.skills.push(skill);
@@ -158,7 +162,11 @@ mod tests {
             skills: vec![2, 3],
             ..Reading::default()
         };
-        uma.apply(&reading);
+        uma.apply(&Reading {
+            levels: BTreeMap::from([(2, 5)]),
+            ..reading.clone()
+        });
+        assert_eq!(uma.levels[&2], 5);
         assert_eq!(
             (uma.stats, uma.skills.clone()),
             ([1, 2, 3, 4, 5], vec![1, 2, 3])

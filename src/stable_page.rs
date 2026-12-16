@@ -340,14 +340,21 @@ impl StablePage {
         let mut removed = None;
         ui.horizontal_wrapped(|ui| {
             for &id in &uma.skills {
-                let name = skills.get(&id).map_or("?", |s| s.name.as_str());
+                let skill = skills.get(&id);
+                let name = skill.map_or("?", |s| s.name.as_str());
                 if ui.small_button(format!("{name} ×")).clicked() {
                     removed = Some(id);
+                }
+                // Unique skills have a level, and it decides how strong they are.
+                if skill.is_some_and(|s| s.rarity >= 3) {
+                    let level = uma.levels.entry(id).or_insert(1);
+                    ui.add(egui::DragValue::new(level).range(1..=6).prefix("Lv "));
                 }
             }
         });
         if let Some(id) = removed {
             uma.skills.retain(|&s| s != id);
+            uma.levels.remove(&id);
         }
         ui.add(
             egui::TextEdit::singleline(&mut self.skill_search)

@@ -6,7 +6,7 @@
 //! aptitude grades are told apart by the colour of their letter.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     path::PathBuf,
     process::Command,
@@ -37,6 +37,8 @@ pub struct Reading {
     pub stats: Option<[u16; 5]>,
     pub aptitudes: Option<Aptitudes>,
     pub skills: Vec<u32>,
+    /// The level shown beside a skill, as unique skills have.
+    pub levels: BTreeMap<u32, u8>,
     /// Lines of the skill list that matched no skill.
     pub unknown: Vec<String>,
     /// Set if the text couldn't be read at all.
@@ -109,9 +111,10 @@ pub fn read(shot: &RgbaImage, skills: &Skills) -> Option<Reading> {
             reading.stats = stats(shot, &panel, &tesseract);
             match skill_names(shot, &panel, &tesseract) {
                 Ok(lines) => {
-                    let (found, unknown) = match_lines(&lines, skills);
-                    reading.skills = found;
-                    reading.unknown = unknown;
+                    let matched = match_lines(&lines, skills);
+                    reading.skills = matched.skills;
+                    reading.levels = matched.levels;
+                    reading.unknown = matched.unknown;
                 }
                 Err(e) => reading.problem = Some(format!("{e:#}")),
             }
@@ -453,10 +456,31 @@ fn distance(a: &str, b: &str) -> usize {
 
 /// The skills that the lines name, and the lines that name none. A name that
 /// wraps onto a second line is tried both ways.
+#[derive(Debug, Default)]
+struct Matched {
+    skills: Vec<u32>,
+    levels: BTreeMap<u32, u8>,
+    unknown: Vec<String>,
+}
+
+/// The number after "Lvl", if the text has one.
+fn level_of(text: &str) -> Option<u8> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.windows(2).find_map(|pair| {
+        // The l's of "Lvl" are often read as I, | or 1.
+        let tag = pair[0].to_ascii_lowercase();
+        let tagged = tag.len() <= 4
+            && tag.contains('v')
+            && !tag.chars().any(|c| c.is_ascii_digit() && c != '1');
+        let level: u8 = pair[1].parse().ok()?;
+        (tagged && (1..=9).contains(&level)).then_some(level)
+    })
+}
+
 /// A skill as it is looked for: id, plain name, circle (0, 1 or 2), rarity.
 type Known = (u32, String, u8, u8);
 
-fn match_lines(lines: &[Line], skills: &Skills) -> (Vec<u32>, Vec<String>) {
+fn match_lines(lines: &[Line], skills: &Skills) -> Matched {
     let known: Vec<Known> = skills
         .iter()
         .map(|(&id, s)| {
@@ -507,27 +531,36 @@ fn match_lines(lines: &[Line], skills: &Skills) -> (Vec<u32>, Vec<String>) {
         same.into_iter().max_by_key(|e| e.3).map(|e| e.0)
     };
 
-    let (mut found, mut unknown) = (BTreeSet::new(), Vec::new());
+    let mut found = BTreeSet::new();
+    let mut matched = Matched::default();
     let mut n = 0;
     while n < lines.len() {
         let pair = lines.get(n + 1).and_then(|next| {
-            let text = format!("{}{}", lines[n].text, next.text);
-            find(&text, next.circle, simple(&lines[n].text).len() + 1)
+            let text = format!("{} {}", lines[n].text, next.text);
+            let id = find(&text, next.circle, simple(&lines[n].text).len() + 1)?;
+            Some((id, text))
         });
-        if let Some(id) = pair {
-            found.insert(id);
-            n += 2;
-        } else if let Some(id) = find(&lines[n].text, lines[n].circle, 0) {
-            found.insert(id);
-            n += 1;
-        } else {
-            if simple(&lines[n].text).len() >= 4 {
-                unknown.push(lines[n].text.clone());
+        let (id, text, used) = match pair {
+            Some((id, text)) => (Some(id), text, 2),
+            None => {
+                let line = &lines[n];
+                (find(&line.text, line.circle, 0), line.text.clone(), 1)
             }
-            n += 1;
+        };
+        match id {
+            Some(id) => {
+                found.insert(id);
+                if let Some(level) = level_of(&text) {
+                    matched.levels.insert(id, level);
+                }
+            }
+            None if simple(&text).len() >= 4 => matched.unknown.push(text),
+            None => {}
         }
+        n += used;
     }
-    (found.into_iter().collect(), unknown)
+    matched.skills = found.into_iter().collect();
+    matched
 }
 
 #[cfg(test)]
@@ -572,11 +605,16 @@ mod tests {
             line("Focus", 0),
             line("Something else entirely", 0),
         ];
-        let (found, unknown) = match_lines(&lines, &skills);
-        assert_eq!(found, [2, 3, 4, 5]);
-        assert_eq!(unknown, ["Something else entirely"]);
-        let (found, _) = match_lines(&[line("Right-Handed O", 1)], &skills);
-        assert_eq!(found, [1]);
+        let matched = match_lines(&lines, &skills);
+        assert_eq!(matched.skills, [2, 3, 4, 5]);
+        assert_eq!(matched.unknown, ["Something else entirely"]);
+        assert_eq!(matched.levels, BTreeMap::from([(5, 5)]));
+        let matched = match_lines(&[line("Right-Handed O", 1)], &skills);
+        assert_eq!(matched.skills, [1]);
+        assert_eq!(level_of("Red Shift Lvl 5"), Some(5));
+        assert_eq!(level_of("Red Shift LvI 3"), Some(3));
+        assert_eq!(level_of("Straightaway Adept"), None);
+        assert_eq!(level_of("Right-Handed : 5"), None);
     }
 
     #[test]
@@ -600,6 +638,7 @@ mod tests {
         let db = rusqlite::Connection::open(env::var("UMAHELPER_MDB").unwrap()).unwrap();
         let skills = crate::skills::read(&db).unwrap();
         let mut all = BTreeSet::new();
+        let mut levels = Vec::new();
         for path in shots.split(',') {
             let shot = image::open(path).unwrap().into_rgba8();
             let reading = read(&shot, &skills).unwrap();
@@ -610,8 +649,16 @@ mod tests {
             assert_eq!(a.distance, [6, 7, 7, 7]);
             assert_eq!(a.style, [7, 3, 2, 1]);
             println!("{:?}", reading.unknown);
-            all.extend(reading.skills);
+            all.extend(reading.skills.clone());
+            if let Some(level) = reading.levels.values().next() {
+                levels.push(*level);
+            }
         }
+        assert_eq!(
+            levels,
+            [5],
+            "only the first screenshot shows Red Shift's level"
+        );
         let names: BTreeSet<_> = all.iter().map(|id| skills[id].name.as_str()).collect();
         println!("{names:?}");
         for wanted in [
