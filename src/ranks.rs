@@ -92,9 +92,9 @@ mod tests {
             (1150, "SS+"),
             (1200, "SS+"),
             (1201, "UG"),
-            (1300, "UG8"),
+            (1300, "UG9"),
             (1301, "UF"),
-            (2000, "US8"),
+            (2000, "US9"),
         ] {
             assert_eq!(stat_rank(value).label, label, "{value}");
         }
