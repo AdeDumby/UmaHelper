@@ -160,7 +160,9 @@ impl StablePage {
         }
         let mut clicked = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
+            // Top-aligned: centred cards of different heights step down the row.
+            let layout = egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true);
+            ui.with_layout(layout, |ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 for uma in &self.stable.umas {
                     if self.filter.as_ref().is_some_and(|f| !uma.has_tag(f)) {
@@ -210,6 +212,7 @@ impl StablePage {
             .inner_margin(8.0)
             .show(ui, |ui| {
                 ui.set_width(300.0);
+                ui.set_min_height(58.0);
                 ui.horizontal(|ui| {
                     portrait(textures, ui, &umas.picture(uma.trainee), PORTRAIT);
                     ui.vertical(|ui| {
