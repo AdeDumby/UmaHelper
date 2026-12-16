@@ -224,6 +224,7 @@ impl TeamPage {
             let aptitudes: Option<Aptitudes> = member
                 .uma
                 .and_then(|id| stable.iter().find(|u| u.id == id)?.aptitudes)
+                .or(member.aptitudes)
                 .or_else(|| trainee.and_then(|t| t.aptitudes));
             ui.horizontal(|ui| {
                 self.portrait(ui, umas, member.trainee, SMALL);

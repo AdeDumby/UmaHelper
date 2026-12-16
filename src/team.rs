@@ -25,6 +25,9 @@ pub struct Member {
     /// The Stable Uma it is, when picked from there.
     #[serde(default)]
     pub uma: Option<u64>,
+    /// Hers, as the Stable had them when she was picked.
+    #[serde(default)]
+    pub aptitudes: Option<Aptitudes>,
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,10 +88,12 @@ impl Team {
         if !self.open(race) || self.has(umas, her.character()) {
             return false;
         }
+        let aptitudes = aptitudes.or(her.aptitudes.as_ref()).copied();
         self.races[race].push(Member {
             trainee,
-            style: best_style(aptitudes.or(her.aptitudes.as_ref())),
+            style: best_style(aptitudes.as_ref()),
             uma,
+            aptitudes,
         });
         true
     }
