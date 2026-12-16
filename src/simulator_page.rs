@@ -1,6 +1,8 @@
 //! The "Race Simulator" page. For now: pick a course and its conditions and
 //! see the race laid out as a map, with its phases, slopes and corners.
 
+use std::path::Path;
+
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
 
 use crate::{
@@ -46,15 +48,19 @@ impl Default for SimulatorPage {
     }
 }
 
-fn load() -> Result<Vec<Course>, String> {
-    let db = cards::default_database().ok_or("The game's database wasn't found.")?;
+fn load(dir: &Path) -> Result<Vec<Course>, String> {
+    let ours = dir.join("master.mdb");
+    let db = Some(ours)
+        .filter(|p| p.exists())
+        .or_else(cards::default_database)
+        .ok_or("The game's database wasn't found. Drop master.mdb on this window once.")?;
     let db = rusqlite::Connection::open(db).map_err(|e| e.to_string())?;
     course::read(&db).map_err(|e| format!("{e:#}"))
 }
 
 impl SimulatorPage {
-    pub fn show(&mut self, ui: &mut egui::Ui) {
-        let courses = self.courses.get_or_insert_with(load).clone();
+    pub fn show(&mut self, ui: &mut egui::Ui, dir: &Path) {
+        let courses = self.courses.get_or_insert_with(|| load(dir)).clone();
         ui.heading("Race simulator");
         let courses = match courses {
             Ok(courses) => courses,

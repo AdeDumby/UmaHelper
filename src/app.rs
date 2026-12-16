@@ -204,6 +204,11 @@ impl App {
         let result = data.cards.import(path).and_then(|_| data.umas.import(path));
         match result {
             Ok(_) => {
+                // Keep a copy, for the pages that read the database themselves.
+                if let Some(path) = database {
+                    let _ = fs::copy(path, self.dir.join("master.mdb"));
+                }
+                self.simulator_page = SimulatorPage::default();
                 self.import_error.clear();
                 self.needs_import = needs_import(data, &self.dir);
             }
@@ -715,7 +720,7 @@ impl eframe::App for App {
                         );
                     }
                 }
-                Page::Simulator => self.simulator_page.show(ui),
+                Page::Simulator => self.simulator_page.show(ui, &self.dir),
                 Page::Team => {
                     if let Ok(data) = &self.data {
                         self.team_page.show(ui, &data.umas);
