@@ -53,7 +53,7 @@ impl UmasPage {
     ) {
         self.details(ui, umas, skills, art_dir);
         let owned = umas.mine.values().filter(|u| u.owned).count();
-        ui.heading(format!("{owned} Umas owned"));
+        ui.heading(format!("Uma Bank: {owned} Umas owned"));
         if !self.status.is_empty() {
             ui.label(&self.status);
         }

@@ -48,6 +48,7 @@ textures! {
     LimitBreakEmpty => "lb_empty.png",
     NavImport => "nav_import.png",
     NavUmas => "nav_umas.png",
+    NavStable => "nav_stable.png",
     NavCards => "nav_cards.png",
     NavDeck => "nav_deck.png",
     NavTeam => "nav_team.png",

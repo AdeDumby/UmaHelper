@@ -19,6 +19,7 @@ use crate::{
     reader,
     settings::{self, Settings},
     simulator_page::SimulatorPage,
+    stable_page::StablePage,
     store::{ScreenKind, Store},
     team_page::TeamPage,
     textures::{Texture, Textures},
@@ -83,6 +84,7 @@ struct Pending {
 enum Page {
     Import,
     Umas,
+    Stable,
     Cards,
     Deck,
     Team,
@@ -110,6 +112,7 @@ pub struct App {
     timer: Timer,
     team_page: TeamPage,
     simulator_page: SimulatorPage,
+    stable_page: StablePage,
     alarm_test: String,
 }
 
@@ -184,6 +187,7 @@ impl App {
             timer: Timer::new(dir),
             team_page: TeamPage::new(dir),
             simulator_page: SimulatorPage::default(),
+            stable_page: StablePage::new(dir),
             alarm_test: String::new(),
         };
         // After an update of the app, read the game again without being asked.
@@ -215,6 +219,18 @@ impl App {
             Err(e) => self.import_error = format!("{e:#}"),
         }
         self.downloads.look_again();
+    }
+
+    /// A screenshot goes to the Uma waiting for one, or else to the import page.
+    fn route_shot(&mut self, ctx: &egui::Context, loaded: Result<RgbaImage>) {
+        if self.page == Page::Stable && self.stable_page.accepts_shots() {
+            match loaded {
+                Ok(shot) => self.stable_page.add_shot(&shot),
+                Err(e) => self.status = format!("Couldn't load the screenshot: {e:#}"),
+            }
+        } else {
+            self.show_shot(ctx, loaded);
+        }
     }
 
     fn show_shot(&mut self, ctx: &egui::Context, loaded: Result<RgbaImage>) {
@@ -299,7 +315,7 @@ impl App {
             let loaded = image::open(&path)
                 .map(|i| i.into_rgba8())
                 .with_context(|| format!("{}", path.display()));
-            self.show_shot(ctx, loaded);
+            self.route_shot(ctx, loaded);
         }
         // egui swallows the Ctrl+V press to paste text, so watch for the release.
         let pasted = ctx.input(|i| {
@@ -310,7 +326,7 @@ impl App {
         });
         // Ctrl+V in a name field pastes text, not a screenshot.
         if pasted && !ctx.egui_wants_keyboard_input() {
-            self.show_shot(ctx, clipboard_image());
+            self.route_shot(ctx, clipboard_image());
         }
     }
 
@@ -462,7 +478,8 @@ impl App {
                 ui.vertical_centered(|ui| {
                     for (page, icon, name) in [
                         (Page::Import, Texture::NavImport, "Import"),
-                        (Page::Umas, Texture::NavUmas, "Umas"),
+                        (Page::Umas, Texture::NavUmas, "Uma Bank"),
+                        (Page::Stable, Texture::NavStable, "Stable"),
                         (Page::Cards, Texture::NavCards, "Cards"),
                         (Page::Deck, Texture::NavDeck, "Deck"),
                         (Page::Team, Texture::NavTeam, "Team"),
@@ -718,6 +735,11 @@ impl eframe::App for App {
                             zoom,
                             &self.downloads.events_state(),
                         );
+                    }
+                }
+                Page::Stable => {
+                    if let Ok(data) = &self.data {
+                        self.stable_page.show(ui, &data.umas, &data.cards.skills);
                     }
                 }
                 Page::Simulator => self.simulator_page.show(ui, &self.dir),

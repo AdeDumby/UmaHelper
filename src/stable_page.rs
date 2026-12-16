@@ -1,0 +1,407 @@
+//! The "Stable" page: the player's own Umas, made from screenshots, with tags.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+use eframe::egui::{self, vec2};
+use image::RgbaImage;
+
+use crate::{
+    cards,
+    skills::Skills,
+    stable::{STATS, Stable, StableUma, TAGS},
+    trainees::Trainees,
+};
+
+const PORTRAIT: egui::Vec2 = vec2(48.0, 53.0);
+
+#[derive(Default)]
+pub struct StablePage {
+    file: PathBuf,
+    shots_dir: PathBuf,
+    stable: Stable,
+    selected: Option<u64>,
+    /// Choosing who the new Uma is.
+    picking: bool,
+    /// Screenshots dropped or pasted now go to the selected Uma.
+    waiting: bool,
+    confirm_delete: bool,
+    /// Only those with this tag.
+    filter: Option<String>,
+    search: String,
+    skill_search: String,
+    tag_input: String,
+    status: String,
+    textures: HashMap<String, egui::TextureHandle>,
+}
+
+impl StablePage {
+    pub fn new(dir: &Path) -> Self {
+        let file = dir.join("stable.json");
+        let mut status = String::new();
+        let stable = cards::load(&file).unwrap_or_else(|e: anyhow::Error| {
+            status = format!("The saved stable couldn't be read: {e:#}");
+            Stable::default()
+        });
+        Self {
+            file,
+            shots_dir: dir.join("stable"),
+            stable,
+            status,
+            ..Self::default()
+        }
+    }
+
+    /// True while an Uma is waiting for screenshots.
+    pub fn accepts_shots(&self) -> bool {
+        self.waiting && self.selected.is_some()
+    }
+
+    pub fn add_shot(&mut self, shot: &RgbaImage) {
+        let Some(id) = self.selected else { return };
+        match self.stable.add_shot(id, &self.shots_dir, shot) {
+            Ok(()) => {
+                self.status.clear();
+                self.save();
+            }
+            Err(e) => self.status = format!("Couldn't keep the screenshot: {e:#}"),
+        }
+    }
+
+    fn save(&mut self) {
+        if let Err(e) = cards::save(&self.file, &self.stable) {
+            self.status = format!("Couldn't save: {e:#}");
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, umas: &Trainees, skills: &Skills) {
+        let before = self.stable.clone();
+        if self
+            .selected
+            .is_some_and(|id| self.stable.get_mut(id).is_none())
+        {
+            self.selected = None;
+            self.waiting = false;
+        }
+        if self.selected.is_some() && !self.picking {
+            egui::Panel::right("stable_detail")
+                .exact_size(430.0)
+                .show(ui, |ui| self.details(ui, umas, skills));
+        }
+        ui.heading("Stable");
+        if !self.status.is_empty() {
+            ui.colored_label(ui.visuals().warn_fg_color, &self.status);
+        }
+        if self.picking {
+            self.picker(ui, umas);
+        } else {
+            self.list(ui, umas);
+        }
+        if self.stable != before {
+            self.save();
+        }
+    }
+
+    fn list(&mut self, ui: &mut egui::Ui, umas: &Trainees) {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("+ New Uma").clicked() {
+                self.picking = true;
+                self.search.clear();
+            }
+            ui.selectable_value(&mut self.filter, None, "All");
+            let mut tags: Vec<String> = TAGS.iter().map(|t| (*t).to_owned()).collect();
+            for tag in self.stable.umas.iter().flat_map(|u| &u.tags) {
+                if !tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+                    tags.push(tag.clone());
+                }
+            }
+            for tag in tags {
+                let on = self.filter.as_deref() == Some(&tag);
+                if ui.selectable_label(on, &tag).clicked() {
+                    self.filter = if on { None } else { Some(tag) };
+                }
+            }
+        });
+        ui.separator();
+        if self.stable.umas.is_empty() {
+            ui.label(
+                "No Umas yet. Press “+ New Uma”, choose who she is, then drop her screenshots.",
+            );
+        }
+        let mut clicked = None;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for uma in &self.stable.umas {
+                if self.filter.as_ref().is_some_and(|f| !uma.has_tag(f)) {
+                    continue;
+                }
+                let name = umas.get(uma.trainee).map_or_else(
+                    || "Unknown".to_owned(),
+                    |t| format!("{} {}", t.name, t.title),
+                );
+                let on = self.selected == Some(uma.id);
+                ui.horizontal(|ui| {
+                    portrait(&mut self.textures, ui, &umas.picture(uma.trainee), PORTRAIT);
+                    ui.vertical(|ui| {
+                        if ui.selectable_label(on, name).clicked() {
+                            clicked = Some(uma.id);
+                        }
+                        let [s, st, p, g, w] = uma.stats;
+                        if uma.stats.iter().any(|&v| v > 0) {
+                            ui.small(format!("{s} / {st} / {p} / {g} / {w}"));
+                        }
+                        if !uma.tags.is_empty() {
+                            ui.small(uma.tags.join(", "));
+                        }
+                    });
+                });
+            }
+        });
+        if let Some(id) = clicked {
+            self.selected = Some(id);
+            self.waiting = false;
+            self.confirm_delete = false;
+        }
+    }
+
+    fn picker(&mut self, ui: &mut egui::Ui, umas: &Trainees) {
+        ui.horizontal(|ui| {
+            ui.label("Who is she?");
+            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search a name"));
+            if ui.button("Cancel").clicked() {
+                self.picking = false;
+            }
+        });
+        ui.separator();
+        let search = self.search.to_lowercase();
+        let mut chosen = None;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for t in umas.released() {
+                let name = format!("{} {}", t.name, t.title);
+                if !name.to_lowercase().contains(&search) {
+                    continue;
+                }
+                ui.horizontal(|ui| {
+                    portrait(
+                        &mut self.textures,
+                        ui,
+                        &umas.picture(t.id),
+                        vec2(32.0, 36.0),
+                    );
+                    if ui.button(name).clicked() {
+                        chosen = Some(t.id);
+                    }
+                });
+            }
+        });
+        if let Some(trainee) = chosen {
+            let id = self.stable.add(trainee);
+            self.selected = Some(id);
+            self.waiting = true;
+            self.picking = false;
+            self.confirm_delete = false;
+        }
+    }
+
+    fn details(&mut self, ui: &mut egui::Ui, umas: &Trainees, skills: &Skills) {
+        let Some(id) = self.selected else { return };
+        let Some(uma) = self.stable.umas.iter().find(|u| u.id == id).cloned() else {
+            return;
+        };
+        let mut edited = uma.clone();
+        let name = umas.get(uma.trainee).map_or_else(
+            || "Unknown".to_owned(),
+            |t| format!("{} {}", t.name, t.title),
+        );
+        ui.horizontal(|ui| {
+            portrait(&mut self.textures, ui, &umas.picture(uma.trainee), PORTRAIT);
+            ui.heading(name);
+        });
+        self.screenshots(ui, &mut edited);
+        ui.separator();
+        self.tags(ui, &mut edited);
+        ui.separator();
+        ui.strong("Stats");
+        ui.horizontal(|ui| {
+            for (n, label) in STATS.iter().enumerate() {
+                ui.vertical(|ui| {
+                    ui.small(*label);
+                    ui.add(
+                        egui::DragValue::new(&mut edited.stats[n])
+                            .range(0..=2000)
+                            .speed(1),
+                    );
+                });
+            }
+        });
+        ui.separator();
+        self.skill_editor(ui, &mut edited, skills);
+        ui.separator();
+        ui.label("Note");
+        ui.add(
+            egui::TextEdit::multiline(&mut edited.note)
+                .desired_rows(2)
+                .desired_width(f32::INFINITY),
+        );
+        ui.separator();
+        self.deletion(ui, id);
+        if let Some(slot) = self.stable.get_mut(id) {
+            *slot = edited;
+        }
+    }
+
+    fn screenshots(&mut self, ui: &mut egui::Ui, uma: &mut StableUma) {
+        if self.waiting {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "Waiting for screenshots: drop them here or press Ctrl+V. \
+                 Send one for each screen (stats, skills, scrolling the list).",
+            );
+            if ui.button("Done").clicked() {
+                self.waiting = false;
+            }
+        } else if ui.button("Add screenshots").clicked() {
+            self.waiting = true;
+        }
+        let mut removed = None;
+        ui.horizontal_wrapped(|ui| {
+            for shot in &uma.shots {
+                let path = self.shots_dir.join(shot);
+                ui.vertical(|ui| {
+                    portrait(&mut self.textures, ui, &path, vec2(60.0, 106.0));
+                    if ui.small_button("remove").clicked() {
+                        removed = Some(shot.clone());
+                    }
+                });
+            }
+        });
+        if let Some(shot) = removed {
+            uma.shots.retain(|s| *s != shot);
+            self.textures
+                .remove(&self.shots_dir.join(&shot).to_string_lossy().into_owned());
+            let _ = std::fs::remove_file(self.shots_dir.join(shot));
+        }
+    }
+
+    fn tags(&mut self, ui: &mut egui::Ui, uma: &mut StableUma) {
+        ui.strong("Tags");
+        ui.horizontal_wrapped(|ui| {
+            for tag in TAGS {
+                if ui.selectable_label(uma.has_tag(tag), tag).clicked() {
+                    uma.toggle_tag(tag);
+                }
+            }
+            for tag in uma.tags.clone() {
+                if !TAGS.iter().any(|t| t.eq_ignore_ascii_case(&tag))
+                    && ui.selectable_label(true, format!("{tag} ×")).clicked()
+                {
+                    uma.toggle_tag(&tag);
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.tag_input)
+                    .hint_text("Another tag")
+                    .desired_width(150.0),
+            );
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.button("Add").clicked() || enter) && !self.tag_input.trim().is_empty() {
+                if !uma.has_tag(&self.tag_input) {
+                    uma.toggle_tag(&self.tag_input);
+                }
+                self.tag_input.clear();
+            }
+        });
+    }
+
+    fn skill_editor(&mut self, ui: &mut egui::Ui, uma: &mut StableUma, skills: &Skills) {
+        ui.strong(format!("Skills ({})", uma.skills.len()));
+        let mut removed = None;
+        ui.horizontal_wrapped(|ui| {
+            for &id in &uma.skills {
+                let name = skills.get(&id).map_or("?", |s| s.name.as_str());
+                if ui.small_button(format!("{name} ×")).clicked() {
+                    removed = Some(id);
+                }
+            }
+        });
+        if let Some(id) = removed {
+            uma.skills.retain(|&s| s != id);
+        }
+        ui.add(
+            egui::TextEdit::singleline(&mut self.skill_search)
+                .hint_text("Add a skill: search its name"),
+        );
+        let search = self.skill_search.trim().to_lowercase();
+        if search.len() >= 2 {
+            let found: Vec<_> = skills
+                .iter()
+                .filter(|(id, s)| {
+                    !uma.skills.contains(id) && s.name.to_lowercase().contains(&search)
+                })
+                .take(8)
+                .collect();
+            for (&id, skill) in found {
+                if ui
+                    .button(format!("+ {}", skill.name))
+                    .on_hover_text(&skill.description)
+                    .clicked()
+                {
+                    uma.skills.push(id);
+                    self.skill_search.clear();
+                }
+            }
+        }
+    }
+
+    fn deletion(&mut self, ui: &mut egui::Ui, id: u64) {
+        if self.confirm_delete {
+            ui.horizontal(|ui| {
+                if ui.button("Yes, delete her and her screenshots").clicked() {
+                    self.stable.remove(id, &self.shots_dir);
+                    self.selected = None;
+                    self.waiting = false;
+                    self.confirm_delete = false;
+                }
+                if ui.button("Keep").clicked() {
+                    self.confirm_delete = false;
+                }
+            });
+        } else if ui.button("Delete this Uma").clicked() {
+            self.confirm_delete = true;
+        }
+    }
+}
+
+/// A picture from a file, kept as a texture.
+fn portrait(
+    textures: &mut HashMap<String, egui::TextureHandle>,
+    ui: &mut egui::Ui,
+    path: &Path,
+    size: egui::Vec2,
+) {
+    let key = path.to_string_lossy().into_owned();
+    if !textures.contains_key(&key)
+        && let Ok(picture) = image::open(path)
+    {
+        let picture = picture.into_rgba8();
+        let dimensions = [picture.width() as usize, picture.height() as usize];
+        let pixels = egui::ColorImage::from_rgba_unmultiplied(dimensions, picture.as_raw());
+        let texture = ui
+            .ctx()
+            .load_texture(&key, pixels, egui::TextureOptions::LINEAR);
+        textures.insert(key.clone(), texture);
+    }
+    match textures.get(&key) {
+        Some(texture) => {
+            ui.add(egui::Image::new(texture).fit_to_exact_size(size));
+        }
+        None => {
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let fill = ui.visuals().extreme_bg_color;
+            ui.painter().rect_filled(rect, 4.0, fill);
+        }
+    }
+}

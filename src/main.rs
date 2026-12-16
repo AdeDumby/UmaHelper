@@ -21,6 +21,8 @@ mod scroll;
 mod settings;
 mod simulator_page;
 mod skills;
+mod stable;
+mod stable_page;
 mod store;
 mod team;
 mod team_page;
