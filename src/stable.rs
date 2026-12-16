@@ -159,7 +159,10 @@ mod tests {
             ..Reading::default()
         };
         uma.apply(&reading);
-        assert_eq!((uma.stats, uma.skills), ([1, 2, 3, 4, 5], vec![1, 2, 3]));
+        assert_eq!(
+            (uma.stats, uma.skills.clone()),
+            ([1, 2, 3, 4, 5], vec![1, 2, 3])
+        );
         assert!(uma.aptitudes.is_some());
         // A screenshot whose numbers weren't read leaves the stats alone.
         uma.apply(&Reading {
