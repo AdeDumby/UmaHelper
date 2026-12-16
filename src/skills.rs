@@ -65,14 +65,19 @@ pub fn name(skills: &Skills, id: u32) -> String {
         .map_or_else(|| format!("Skill {id}"), |s| s.name.clone())
 }
 
-/// One skill by name, described on hover. A `dim` one isn't unlocked yet.
-pub fn show(ui: &mut egui::Ui, skills: &Skills, id: u32, tag: Option<&str>, dim: bool) {
-    let rarity = skills.get(&id).map_or(1, |s| s.rarity);
-    let mut color = match rarity {
+/// White skills in plain text, gold ones gold, unique ones pink.
+pub fn rarity_color(ui: &egui::Ui, rarity: u8) -> Color32 {
+    match rarity {
         1 => ui.visuals().strong_text_color(),
         2 => Color32::from_rgb(232, 180, 60),
         _ => Color32::from_rgb(222, 130, 214),
-    };
+    }
+}
+
+/// One skill by name, described on hover. A `dim` one isn't unlocked yet.
+pub fn show(ui: &mut egui::Ui, skills: &Skills, id: u32, tag: Option<&str>, dim: bool) {
+    let rarity = skills.get(&id).map_or(1, |s| s.rarity);
+    let mut color = rarity_color(ui, rarity);
     if dim {
         color = color.gamma_multiply(0.5);
     }

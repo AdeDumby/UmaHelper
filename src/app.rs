@@ -743,7 +743,9 @@ impl eframe::App for App {
                 }
                 Page::Stable => {
                     if let Ok(data) = &self.data {
-                        self.stable_page.show(ui, &data.umas, &data.cards.skills);
+                        let art_dir = data.cards.art_dir();
+                        self.stable_page
+                            .show(ui, &data.umas, &data.cards.skills, &art_dir);
                     }
                 }
                 Page::Simulator => {

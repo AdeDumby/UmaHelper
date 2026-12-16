@@ -338,7 +338,7 @@ fn aptitude_choices(ui: &mut egui::Ui, wanted: &mut Aptitude) {
 
 /// The aptitudes as the game shows them: a row for each group, a box for each
 /// aptitude with its grade letter. `letters` are G to S, where downloaded.
-fn aptitude_table(
+pub fn aptitude_table(
     ui: &mut egui::Ui,
     aptitudes: &Aptitudes,
     letters: &[Option<egui::TextureHandle>; 8],

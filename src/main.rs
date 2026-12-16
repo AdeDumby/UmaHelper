@@ -16,6 +16,7 @@ mod download;
 mod events;
 mod filter;
 mod race;
+mod ranks;
 mod reader;
 mod scroll;
 mod settings;

@@ -5,16 +5,24 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use eframe::egui::{self, vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Stroke, pos2, vec2};
 use image::RgbaImage;
 
 use crate::{
+    art::{Art, Icon},
     cards,
-    skills::Skills,
+    ranks::{self, StatRank},
+    skills::{self as skill_list, Skills},
     stable::{STATS, Stable, StableUma, TAGS},
-    trainees::{GROUPS, Trainees, grade},
+    textures::game_font,
+    trainees::Trainees,
     uma_reader::{self, Reading},
+    umas_page::aptitude_table,
 };
+
+/// The title bar of the stats, as in the game.
+const GREEN: Color32 = Color32::from_rgb(120, 205, 10);
+const BROWN: Color32 = Color32::from_rgb(121, 64, 22);
 
 const PORTRAIT: egui::Vec2 = vec2(48.0, 53.0);
 
@@ -36,6 +44,7 @@ pub struct StablePage {
     tag_input: String,
     status: String,
     textures: HashMap<String, egui::TextureHandle>,
+    art: Art,
 }
 
 impl StablePage {
@@ -89,7 +98,7 @@ impl StablePage {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, umas: &Trainees, skills: &Skills) {
+    pub fn show(&mut self, ui: &mut egui::Ui, umas: &Trainees, skills: &Skills, art_dir: &Path) {
         let before = self.stable.clone();
         if self
             .selected
@@ -101,7 +110,10 @@ impl StablePage {
         if self.selected.is_some() && !self.picking {
             egui::Panel::right("stable_detail")
                 .exact_size(430.0)
-                .show(ui, |ui| self.details(ui, umas, skills));
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .show(ui, |ui| self.details(ui, umas, skills, art_dir));
+                });
         }
         ui.heading("Stable");
         if !self.status.is_empty() {
@@ -217,7 +229,7 @@ impl StablePage {
         }
     }
 
-    fn details(&mut self, ui: &mut egui::Ui, umas: &Trainees, skills: &Skills) {
+    fn details(&mut self, ui: &mut egui::Ui, umas: &Trainees, skills: &Skills, art_dir: &Path) {
         let Some(id) = self.selected else { return };
         let Some(uma) = self.stable.umas.iter().find(|u| u.id == id).cloned() else {
             return;
@@ -235,31 +247,17 @@ impl StablePage {
         ui.separator();
         self.tags(ui, &mut edited);
         ui.separator();
-        ui.strong("Stats");
-        ui.horizontal(|ui| {
-            for (n, label) in STATS.iter().enumerate() {
-                ui.vertical(|ui| {
-                    ui.small(*label);
-                    ui.add(
-                        egui::DragValue::new(&mut edited.stats[n])
-                            .range(0..=2000)
-                            .speed(1),
-                    );
-                });
-            }
+        let letters: [Option<egui::TextureHandle>; 8] = std::array::from_fn(|i| {
+            self.art
+                .get(ui.ctx(), art_dir.to_owned(), Icon::Grade(i as u8 + 1))
         });
+        stats_box(ui, &mut edited.stats, &letters);
         if let Some(a) = &edited.aptitudes {
-            for ((group, names), grades) in GROUPS.iter().zip(a.groups()) {
-                let line: Vec<String> = names
-                    .iter()
-                    .zip(grades)
-                    .map(|(n, &g)| format!("{n} {}", grade(g)))
-                    .collect();
-                ui.small(format!("{group}: {}", line.join("  ")));
-            }
+            ui.add_space(4.0);
+            aptitude_table(ui, a, &letters);
         }
         ui.separator();
-        self.skill_editor(ui, &mut edited, skills);
+        self.skill_editor(ui, &mut edited, skills, &SkillKinds::of(umas, skills));
         ui.separator();
         ui.label("Note");
         ui.add(
@@ -339,23 +337,48 @@ impl StablePage {
         });
     }
 
-    fn skill_editor(&mut self, ui: &mut egui::Ui, uma: &mut StableUma, skills: &Skills) {
+    fn skill_editor(
+        &mut self,
+        ui: &mut egui::Ui,
+        uma: &mut StableUma,
+        skills: &Skills,
+        kinds: &SkillKinds,
+    ) {
         ui.strong(format!("Skills ({})", uma.skills.len()));
         let mut removed = None;
-        ui.horizontal_wrapped(|ui| {
-            for &id in &uma.skills {
-                let skill = skills.get(&id);
-                let name = skill.map_or("?", |s| s.name.as_str());
-                if ui.small_button(format!("{name} ×")).clicked() {
-                    removed = Some(id);
-                }
-                // Unique skills have a level, and it decides how strong they are.
-                if skill.is_some_and(|s| s.rarity >= 3) {
-                    let level = uma.levels.entry(id).or_insert(1);
-                    ui.add(egui::DragValue::new(level).range(1..=6).prefix("Lv "));
-                }
+        for kind in Kind::ALL {
+            let ids: Vec<u32> = uma
+                .skills
+                .iter()
+                .copied()
+                .filter(|&id| kinds.kind(skills, id) == kind)
+                .collect();
+            if ids.is_empty() {
+                continue;
             }
-        });
+            ui.small(kind.label());
+            ui.horizontal_wrapped(|ui| {
+                for id in ids {
+                    let skill = skills.get(&id);
+                    let color = skill_list::rarity_color(ui, skill.map_or(1, |s| s.rarity));
+                    let name = skill.map_or("?", |s| s.name.as_str());
+                    let text = egui::RichText::new(name).color(color);
+                    let label = ui.add(egui::Label::new(text).extend());
+                    if let Some(skill) = skill {
+                        label.on_hover_text(&skill.description);
+                    }
+                    // A unique skill's level decides how strong it is.
+                    if kind == Kind::Unique {
+                        let level = uma.levels.entry(id).or_insert(1);
+                        ui.add(egui::DragValue::new(level).range(1..=6).prefix("Lv "));
+                    }
+                    if ui.small_button("×").on_hover_text("Remove").clicked() {
+                        removed = Some(id);
+                    }
+                    ui.add_space(6.0);
+                }
+            });
+        }
         if let Some(id) = removed {
             uma.skills.retain(|&s| s != id);
             uma.levels.remove(&id);
@@ -401,6 +424,179 @@ impl StablePage {
             });
         } else if ui.button("Delete this Uma").clicked() {
             self.confirm_delete = true;
+        }
+    }
+}
+
+/// What sort of skill it is: only unique ones have a level.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Unique,
+    /// Only one character has it: her starting and potential skills, and their evolutions.
+    Character,
+    /// Another Uma's unique skill, passed down as a spark.
+    Inherited,
+    General,
+}
+
+impl Kind {
+    const ALL: [Self; 4] = [
+        Self::Unique,
+        Self::Character,
+        Self::Inherited,
+        Self::General,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Unique => "Unique (has a level)",
+            Self::Character => "Character skills",
+            Self::Inherited => "Inherited uniques",
+            Self::General => "General skills",
+        }
+    }
+}
+
+/// Which skills belong to a character, from the game's list of Umas.
+struct SkillKinds {
+    unique: std::collections::HashSet<u32>,
+    unique_names: std::collections::HashSet<String>,
+    character: std::collections::HashSet<u32>,
+}
+
+impl SkillKinds {
+    fn of(umas: &Trainees, skills: &Skills) -> Self {
+        let mut kinds = Self {
+            unique: Default::default(),
+            unique_names: Default::default(),
+            character: Default::default(),
+        };
+        let mut owners: std::collections::HashMap<u32, std::collections::HashSet<u32>> =
+            Default::default();
+        for trainee in &umas.all {
+            let own = &trainee.skills;
+            kinds.unique.extend(own.unique);
+            let unique = own.unique.and_then(|id| skills.get(&id));
+            kinds.unique_names.extend(unique.map(|s| s.name.clone()));
+            let mut ids: Vec<u32> = own.innate.clone();
+            ids.extend(own.awakening.iter().map(|a| a.1));
+            ids.extend(own.evolutions.iter().flatten().map(|e| e.skill));
+            for id in ids {
+                owners.entry(id).or_default().insert(trainee.character());
+            }
+        }
+        // Many Umas share Corner Adept or Iron Will: those are general skills.
+        kinds.character = owners
+            .into_iter()
+            .filter(|(_, who)| who.len() == 1)
+            .map(|(id, _)| id)
+            .collect();
+        kinds
+    }
+
+    fn kind(&self, skills: &Skills, id: u32) -> Kind {
+        if self.unique.contains(&id) {
+            return Kind::Unique;
+        }
+        if self.character.contains(&id) {
+            return Kind::Character;
+        }
+        // The inherited copy has its own id and the unique skill's name.
+        let inherited = skills
+            .get(&id)
+            .is_some_and(|s| self.unique_names.contains(&s.name));
+        if inherited {
+            return Kind::Inherited;
+        }
+        Kind::General
+    }
+}
+
+/// The five stats as the game shows them: a green bar with the names, then
+/// each stat's letter and number.
+fn stats_box(ui: &mut egui::Ui, stats: &mut [u16; 5], letters: &[Option<egui::TextureHandle>; 8]) {
+    egui::Frame::new()
+        .fill(Color32::from_rgb(252, 251, 249))
+        .stroke(Stroke::new(2.0, GREEN))
+        .corner_radius(6.0)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            ui.columns(5, |columns| {
+                for (n, ui) in columns.iter_mut().enumerate() {
+                    let (bar, _) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), 20.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().rect_filled(bar, 0.0, GREEN);
+                    let font = FontId::new(12.0, game_font());
+                    ui.painter().text(
+                        bar.center(),
+                        Align2::CENTER_CENTER,
+                        STATS[n],
+                        font,
+                        Color32::WHITE,
+                    );
+                    ui.add_space(4.0);
+                    let rank = ranks::stat_rank(stats[n]);
+                    ui.vertical_centered(|ui| {
+                        rank_badge(ui, &rank, letters);
+                        ui.scope(|ui| {
+                            ui.style_mut().override_font_id = Some(FontId::new(17.0, game_font()));
+                            ui.visuals_mut().override_text_color = Some(BROWN);
+                            let widgets = &mut ui.visuals_mut().widgets;
+                            for style in [
+                                &mut widgets.inactive,
+                                &mut widgets.hovered,
+                                &mut widgets.active,
+                            ] {
+                                style.weak_bg_fill = Color32::TRANSPARENT;
+                                style.bg_fill = Color32::TRANSPARENT;
+                                style.bg_stroke = Stroke::NONE;
+                            }
+                            ui.add(egui::DragValue::new(&mut stats[n]).range(0..=2000));
+                        });
+                    });
+                    ui.add_space(4.0);
+                }
+            });
+        });
+}
+
+/// A stat's letter: its picture, with a "+" drawn on it, or the rank in text.
+fn rank_badge(ui: &mut egui::Ui, rank: &StatRank, letters: &[Option<egui::TextureHandle>; 8]) {
+    let size = vec2(30.0, 30.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let font = FontId::new(15.0, game_font());
+    let texture = rank
+        .letter
+        .and_then(|l| letters.get(usize::from(l) - 1))
+        .and_then(Option::as_ref);
+    match texture {
+        Some(texture) => {
+            let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            ui.painter()
+                .image(texture.id(), rect.shrink(1.0), uv, Color32::WHITE);
+            if rank.plus {
+                let at = pos2(rect.right() + 2.0, rect.top() + 4.0);
+                let plus = FontId::new(14.0, game_font());
+                ui.painter().text(
+                    at,
+                    Align2::CENTER_CENTER,
+                    "+",
+                    plus,
+                    Color32::from_rgb(235, 90, 70),
+                );
+            }
+        }
+        None => {
+            let color = Color32::from_rgb(230, 150, 30);
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                &rank.label,
+                font,
+                color,
+            );
         }
     }
 }
