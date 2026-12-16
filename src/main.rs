@@ -30,6 +30,7 @@ mod templates;
 mod textures;
 mod timer;
 mod trainees;
+mod uma_reader;
 mod umas_page;
 
 use anyhow::Context;

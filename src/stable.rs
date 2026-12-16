@@ -7,6 +7,8 @@ use anyhow::{Context, Result};
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
+use crate::{trainees::Aptitudes, uma_reader::Reading};
+
 /// Suggested tags; any other can be typed.
 pub const TAGS: [&str; 5] = [
     "Parent",
@@ -26,6 +28,9 @@ pub struct StableUma {
     pub tags: Vec<String>,
     /// In the order of `STATS`.
     pub stats: [u16; 5],
+    /// Missing until a details screenshot has been read.
+    #[serde(default)]
+    pub aptitudes: Option<Aptitudes>,
     /// Skill ids.
     pub skills: Vec<u32>,
     /// File names, in the stable's screenshot folder.
@@ -34,6 +39,22 @@ pub struct StableUma {
 }
 
 impl StableUma {
+    /// Takes in what a screenshot showed: its numbers replace hers, its skills
+    /// are added to the ones she has.
+    pub fn apply(&mut self, reading: &Reading) {
+        if let Some(stats) = reading.stats {
+            self.stats = stats;
+        }
+        if reading.aptitudes.is_some() && reading.stats.is_some() {
+            self.aptitudes = reading.aptitudes;
+        }
+        for &skill in &reading.skills {
+            if !self.skills.contains(&skill) {
+                self.skills.push(skill);
+            }
+        }
+    }
+
     pub fn has_tag(&self, tag: &str) -> bool {
         self.tags.iter().any(|t| t.eq_ignore_ascii_case(tag))
     }
@@ -119,6 +140,33 @@ mod tests {
         assert!(uma.has_tag("parent"));
         uma.toggle_tag("PARENT");
         assert!(uma.tags.is_empty());
+    }
+
+    #[test]
+    fn readings_add_skills_and_replace_stats() {
+        let mut uma = StableUma {
+            skills: vec![1, 2],
+            ..StableUma::default()
+        };
+        let reading = Reading {
+            stats: Some([1, 2, 3, 4, 5]),
+            aptitudes: Some(Aptitudes {
+                track: [7, 4],
+                distance: [6, 7, 7, 7],
+                style: [7, 3, 2, 1],
+            }),
+            skills: vec![2, 3],
+            ..Reading::default()
+        };
+        uma.apply(&reading);
+        assert_eq!((uma.stats, uma.skills), ([1, 2, 3, 4, 5], vec![1, 2, 3]));
+        assert!(uma.aptitudes.is_some());
+        // A screenshot whose numbers weren't read leaves the stats alone.
+        uma.apply(&Reading {
+            skills: vec![4],
+            ..Reading::default()
+        });
+        assert_eq!((uma.stats[0], uma.skills.len()), (1, 4));
     }
 
     #[test]

@@ -225,7 +225,11 @@ impl App {
     fn route_shot(&mut self, ctx: &egui::Context, loaded: Result<RgbaImage>) {
         if self.page == Page::Stable && self.stable_page.accepts_shots() {
             match loaded {
-                Ok(shot) => self.stable_page.add_shot(&shot),
+                Ok(shot) => {
+                    if let Ok(data) = &self.data {
+                        self.stable_page.add_shot(&shot, &data.cards.skills);
+                    }
+                }
                 Err(e) => self.status = format!("Couldn't load the screenshot: {e:#}"),
             }
         } else {

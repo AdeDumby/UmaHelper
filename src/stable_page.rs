@@ -12,7 +12,8 @@ use crate::{
     cards,
     skills::Skills,
     stable::{STATS, Stable, StableUma, TAGS},
-    trainees::Trainees,
+    trainees::{GROUPS, Trainees, grade},
+    uma_reader::{self, Reading},
 };
 
 const PORTRAIT: egui::Vec2 = vec2(48.0, 53.0);
@@ -59,15 +60,23 @@ impl StablePage {
         self.waiting && self.selected.is_some()
     }
 
-    pub fn add_shot(&mut self, shot: &RgbaImage) {
+    /// Keeps the screenshot, and reads what it shows into the Uma.
+    pub fn add_shot(&mut self, shot: &RgbaImage, skills: &Skills) {
         let Some(id) = self.selected else { return };
-        match self.stable.add_shot(id, &self.shots_dir, shot) {
-            Ok(()) => {
-                self.status.clear();
-                self.save();
-            }
-            Err(e) => self.status = format!("Couldn't keep the screenshot: {e:#}"),
+        if let Err(e) = self.stable.add_shot(id, &self.shots_dir, shot) {
+            self.status = format!("Couldn't keep the screenshot: {e:#}");
+            return;
         }
+        self.status = match uma_reader::read(shot, skills) {
+            None => "Kept, but this doesn't look like an Umamusume Details screen.".into(),
+            Some(reading) => {
+                if let Some(uma) = self.stable.get_mut(id) {
+                    uma.apply(&reading);
+                }
+                describe(&reading, skills)
+            }
+        };
+        self.save();
     }
 
     fn save(&mut self) {
@@ -235,6 +244,16 @@ impl StablePage {
                 });
             }
         });
+        if let Some(a) = &edited.aptitudes {
+            for ((group, names), grades) in GROUPS.iter().zip(a.groups()) {
+                let line: Vec<String> = names
+                    .iter()
+                    .zip(grades)
+                    .map(|(n, &g)| format!("{n} {}", grade(g)))
+                    .collect();
+                ui.small(format!("{group}: {}", line.join("  ")));
+            }
+        }
         ui.separator();
         self.skill_editor(ui, &mut edited, skills);
         ui.separator();
@@ -373,6 +392,27 @@ impl StablePage {
             self.confirm_delete = true;
         }
     }
+}
+
+/// What the reading found, in a line for the player.
+fn describe(reading: &Reading, skills: &Skills) -> String {
+    if let Some(problem) = &reading.problem {
+        return format!("Kept, but not read: {problem}.");
+    }
+    let mut text = match reading.stats {
+        Some(_) => "Read the stats and aptitudes".to_owned(),
+        None => "Couldn't read the stats; check them below".to_owned(),
+    };
+    let names: Vec<&str> = reading
+        .skills
+        .iter()
+        .filter_map(|id| skills.get(id).map(|s| s.name.as_str()))
+        .collect();
+    text += &format!(", {} skills on this screen.", names.len());
+    if !reading.unknown.is_empty() {
+        text += &format!(" Not recognised: {}.", reading.unknown.join(", "));
+    }
+    text
 }
 
 /// A picture from a file, kept as a texture.

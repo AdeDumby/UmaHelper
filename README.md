@@ -39,7 +39,7 @@ Then drop or paste a screenshot.
   trainee herself. Up to ten decks can be saved for each Uma, in the **Saved** tab.
 - **Team** plans a Team Trials team of three per race (Sprint, Mile, Medium, Long, Dirt). Anyone
   picked leaves the list, in every outfit, and full races stop being offered.
-- **Stable** keeps your own trained Umas: pick who she is, drop or paste her screenshots (several if needed), then tag her (Parent, Team Trials, Race, or your own), and fill in stats and skills. The Umas page is now called **Uma Bank**.
+- **Stable** keeps your own trained Umas: pick who she is, drop or paste her screenshots (several if needed), then tag her (Parent, Team Trials, Race, or your own), and fill in stats and skills. Screenshots of the game's Umamusume Details screen are read automatically: stats, aptitudes and the skill list (scroll and send more screenshots to get them all). Reading numbers and skill names needs [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) installed on Windows. The Umas page is now called **Uma Bank**.
 - **Race** (simulator, first step) picks a racecourse, surface, course and conditions from the game's database and draws a 2D map: phases, slopes, corners and straights, with a hover cursor. Corners and slopes are only entered for the Champions Meeting courses so far (the database lacks them).
 - **Train**, at the bottom of the sidebar, counts down the 50 minutes of an independent training and
   has Windows ring an alarm at the end, even if the app is closed. **Settings** can test the alarm.
