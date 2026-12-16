@@ -472,7 +472,6 @@ impl StablePage {
             self.ui_textures.get(ui.ctx(), Texture::StarEmpty),
         );
         ui.strong("Sparks");
-        ui.small("Click a spark to change its stars; right-click removes it.");
         spark_rows(ui, &mut uma.sparks, skills, &stars);
         self.add_spark(ui, &mut uma.sparks);
         // Each parent is told from her unique skill.
@@ -590,7 +589,7 @@ impl Kind {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Unique => "Unique (has a level)",
+            Self::Unique => "Unique skills",
             Self::Character => "Character skills",
             Self::Inherited => "Inherited uniques",
             Self::General => "General skills",
