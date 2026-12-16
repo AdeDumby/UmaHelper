@@ -13,6 +13,7 @@ use crate::{
     cards,
     ranks::{self, StatRank},
     skills::{self as skill_list, Skills},
+    sparks::{self, Kind as SparkKind, Spark},
     stable::{STATS, Stable, StableUma, TAGS},
     textures::game_font,
     trainees::Trainees,
@@ -42,6 +43,7 @@ pub struct StablePage {
     search: String,
     skill_search: String,
     tag_input: String,
+    new_spark: (SparkKind, String),
     status: String,
     textures: HashMap<String, egui::TextureHandle>,
     art: Art,
@@ -303,6 +305,8 @@ impl StablePage {
             aptitude_table(ui, a, &letters);
         }
         ui.separator();
+        self.spark_editor(ui, &mut edited, umas, skills);
+        ui.separator();
         self.skill_editor(ui, &mut edited, skills, &SkillKinds::of(umas, skills));
         ui.separator();
         ui.label("Note");
@@ -453,6 +457,92 @@ impl StablePage {
                 }
             }
         }
+    }
+
+    fn spark_editor(
+        &mut self,
+        ui: &mut egui::Ui,
+        uma: &mut StableUma,
+        umas: &Trainees,
+        skills: &Skills,
+    ) {
+        ui.strong("Sparks");
+        ui.small("Click a spark to change its stars; right-click removes it.");
+        spark_rows(ui, &mut uma.sparks, skills);
+        self.add_spark(ui, &mut uma.sparks);
+        // Each parent is told from her unique skill.
+        for parent in &mut uma.parents {
+            if parent.trainee.is_none()
+                && let Some(unique) = parent.unique()
+            {
+                let unique = unique.to_lowercase();
+                parent.trainee = umas
+                    .all
+                    .iter()
+                    .find(|t| {
+                        t.skills
+                            .unique
+                            .and_then(|id| skills.get(&id))
+                            .is_some_and(|s| s.name.to_lowercase() == unique)
+                    })
+                    .map(|t| t.id);
+            }
+        }
+        let mut removed = None;
+        for (n, parent) in uma.parents.iter_mut().enumerate() {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.strong("Parent");
+                match parent.trainee.and_then(|id| umas.get(id)) {
+                    Some(t) => {
+                        portrait(
+                            &mut self.textures,
+                            ui,
+                            &umas.picture(t.id),
+                            vec2(28.0, 28.0),
+                        );
+                        ui.label(format!("{} {}", t.name, t.title));
+                    }
+                    None => {
+                        ui.label("(not identified)");
+                    }
+                }
+                if ui.small_button("Remove parent").clicked() {
+                    removed = Some(n);
+                }
+            });
+            spark_rows(ui, &mut parent.sparks, skills);
+        }
+        if let Some(n) = removed {
+            uma.parents.remove(n);
+        }
+    }
+
+    fn add_spark(&mut self, ui: &mut egui::Ui, into: &mut Vec<Spark>) {
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("new_spark_kind")
+                .selected_text(self.new_spark.0.label())
+                .show_ui(ui, |ui| {
+                    for kind in SparkKind::ALL {
+                        ui.selectable_value(&mut self.new_spark.0, kind, kind.label());
+                    }
+                });
+            ui.add(
+                egui::TextEdit::singleline(&mut self.new_spark.1)
+                    .hint_text("Name")
+                    .desired_width(150.0),
+            );
+            if ui.button("Add").clicked() && !self.new_spark.1.trim().is_empty() {
+                let spark = Spark {
+                    kind: self.new_spark.0,
+                    name: self.new_spark.1.trim().to_owned(),
+                    stars: 1,
+                    skill: None,
+                };
+                sparks::merge(into, &spark);
+                self.new_spark.1.clear();
+            }
+        });
     }
 
     fn deletion(&mut self, ui: &mut egui::Ui, id: u64) {
@@ -641,6 +731,18 @@ fn describe(reading: &Reading, skills: &Skills) -> String {
         Some(_) => "Read the stats and aptitudes".to_owned(),
         None => "Couldn't read the stats; check them below".to_owned(),
     };
+    if !reading.blocks.is_empty() {
+        let sparks: usize = reading.blocks.iter().map(|b| b.sparks.len()).sum();
+        return format!(
+            "Read {sparks} sparks in {} groups.{}",
+            reading.blocks.len(),
+            if reading.stats.is_some() {
+                " Stats and aptitudes too."
+            } else {
+                ""
+            }
+        );
+    }
     let names: Vec<&str> = reading
         .skills
         .iter()
@@ -651,6 +753,63 @@ fn describe(reading: &Reading, skills: &Skills) -> String {
         text += &format!(" Not recognised: {}.", reading.unknown.join(", "));
     }
     text
+}
+
+/// A spark as the game draws it: a coloured box with its stars.
+fn spark_chip(ui: &mut egui::Ui, spark: &Spark) -> egui::Response {
+    let [r, g, b] = spark.kind.color();
+    let fill = Color32::from_rgb(r, g, b);
+    let ink = if spark.kind == SparkKind::White {
+        Color32::from_rgb(110, 60, 20)
+    } else {
+        Color32::WHITE
+    };
+    let font = FontId::proportional(13.0);
+    let galley = ui.painter().layout_no_wrap(spark.name.clone(), font, ink);
+    let size = vec2(galley.size().x.max(60.0) + 16.0, galley.size().y + 22.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let fill = if response.hovered() {
+        fill.gamma_multiply(0.9)
+    } else {
+        fill
+    };
+    ui.painter().rect_filled(rect, 6.0, fill);
+    ui.painter()
+        .galley(rect.left_top() + vec2(8.0, 3.0), galley, ink);
+    for n in 0..3 {
+        let centre = pos2(rect.left() + 14.0 + 13.0 * n as f32, rect.bottom() - 9.0);
+        if n < spark.stars {
+            ui.painter()
+                .circle_filled(centre, 5.0, Color32::from_rgb(255, 190, 20));
+        } else {
+            ui.painter()
+                .circle_stroke(centre, 4.5, Stroke::new(1.0, Color32::from_gray(150)));
+        }
+    }
+    response
+}
+
+/// All the sparks of one Uma or parent, ordered blue, pink, green, white.
+fn spark_rows(ui: &mut egui::Ui, list: &mut Vec<Spark>, skills: &Skills) {
+    list.sort_by_key(|s| SparkKind::ALL.iter().position(|&k| k == s.kind));
+    let mut removed = None;
+    ui.horizontal_wrapped(|ui| {
+        for (n, spark) in list.iter_mut().enumerate() {
+            let mut response = spark_chip(ui, spark);
+            if let Some(skill) = spark.skill.and_then(|id| skills.get(&id)) {
+                response = response.on_hover_text(&skill.description);
+            }
+            if response.clicked() {
+                spark.stars = spark.stars % 3 + 1;
+            }
+            if response.secondary_clicked() {
+                removed = Some(n);
+            }
+        }
+    });
+    if let Some(n) = removed {
+        list.remove(n);
+    }
 }
 
 /// A picture from a file, kept as a texture.

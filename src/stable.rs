@@ -7,7 +7,11 @@ use anyhow::{Context, Result};
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
-use crate::{trainees::Aptitudes, uma_reader::Reading};
+use crate::{
+    sparks::{self, Parent, Spark},
+    trainees::Aptitudes,
+    uma_reader::Reading,
+};
 
 /// Suggested tags; any other can be typed.
 pub const TAGS: [&str; 5] = [
@@ -36,6 +40,12 @@ pub struct StableUma {
     /// The level some skills have, by skill id; unique skills especially.
     #[serde(default)]
     pub levels: BTreeMap<u32, u8>,
+    /// What she can pass on.
+    #[serde(default)]
+    pub sparks: Vec<Spark>,
+    /// The parents she was made from, with what they passed to her.
+    #[serde(default)]
+    pub parents: Vec<Parent>,
     /// File names, in the stable's screenshot folder.
     pub shots: Vec<String>,
     pub note: String,
@@ -50,6 +60,15 @@ impl StableUma {
         }
         if reading.aptitudes.is_some() && reading.stats.is_some() {
             self.aptitudes = reading.aptitudes;
+        }
+        for block in &reading.blocks {
+            if block.own {
+                for spark in &block.sparks {
+                    sparks::merge(&mut self.sparks, spark);
+                }
+            } else {
+                sparks::merge_parent(&mut self.parents, block);
+            }
         }
         self.levels.extend(&reading.levels);
         for &skill in &reading.skills {

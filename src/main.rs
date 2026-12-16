@@ -22,6 +22,8 @@ mod scroll;
 mod settings;
 mod simulator_page;
 mod skills;
+mod spark_reader;
+mod sparks;
 mod stable;
 mod stable_page;
 mod store;

@@ -41,19 +41,21 @@ pub struct Reading {
     pub levels: BTreeMap<u32, u8>,
     /// Lines of the skill list that matched no skill.
     pub unknown: Vec<String>,
+    /// Spark boxes of the Inspiration tab, block by block.
+    pub blocks: Vec<crate::sparks::Block>,
     /// Set if the text couldn't be read at all.
     pub problem: Option<String>,
 }
 
-struct Panel {
-    left: f32,
-    top: f32,
-    scale: f32,
+pub(crate) struct Panel {
+    pub left: f32,
+    pub top: f32,
+    pub scale: f32,
 }
 
 impl Panel {
     /// Pixels of the screenshot for a rectangle in the reference layout.
-    fn rect(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> (u32, u32, u32, u32) {
+    pub fn rect(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> (u32, u32, u32, u32) {
         let at = |v: f32, origin: f32| (origin + v * self.scale).max(0.0).round() as u32;
         let (x0, y0) = (at(x0, self.left), at(y0, self.top));
         let (x1, y1) = (at(x1, self.left), at(y1, self.top));
@@ -62,7 +64,7 @@ impl Panel {
 }
 
 /// The dialog's green title bar, which no other screen has at this width.
-fn find_panel(shot: &RgbaImage) -> Option<Panel> {
+pub(crate) fn find_panel(shot: &RgbaImage) -> Option<Panel> {
     let green = |x: u32, y: u32| {
         let [r, g, b, _] = shot.get_pixel(x, y).0;
         g > 180 && r < 190 && b < 60 && g > r
@@ -109,6 +111,10 @@ pub fn read(shot: &RgbaImage, skills: &Skills) -> Option<Reading> {
         Err(e) => reading.problem = Some(format!("{e:#}")),
         Ok(tesseract) => {
             reading.stats = stats(shot, &panel, &tesseract);
+            // The stats are above both tabs; the list below is one or the other.
+            if crate::spark_reader::read(shot, &panel, skills, &tesseract, &mut reading) {
+                return Some(reading);
+            }
             match skill_names(shot, &panel, &tesseract) {
                 Ok(lines) => {
                     let matched = match_lines(&lines, skills);
@@ -125,10 +131,10 @@ pub fn read(shot: &RgbaImage, skills: &Skills) -> Option<Reading> {
 
 // ---- Tesseract ----
 
-struct Tesseract(PathBuf);
+pub(crate) struct Tesseract(PathBuf);
 
 impl Tesseract {
-    fn find() -> Result<Self> {
+    pub fn find() -> Result<Self> {
         let mut options: Vec<PathBuf> = Vec::new();
         if let Some(path) = env::var_os("UMAHELPER_TESSERACT") {
             options.push(path.into());
@@ -155,7 +161,7 @@ impl Tesseract {
         )
     }
 
-    fn run(&self, image: &GrayImage, args: &[&str]) -> Result<String> {
+    pub fn run(&self, image: &GrayImage, args: &[&str]) -> Result<String> {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let name = format!(
             "umahelper-ocr-{}-{}.png",
@@ -430,14 +436,14 @@ fn circle_after(picture: &GrayImage, top: u32, bottom: u32, right: u32) -> u8 {
 }
 
 /// Letters and digits only, lower case, and none of the circle marks.
-fn simple(text: &str) -> String {
+pub(crate) fn simple(text: &str) -> String {
     text.chars()
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_lowercase())
         .collect()
 }
 
-fn distance(a: &str, b: &str) -> usize {
+pub(crate) fn distance(a: &str, b: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, &x) in a.iter().enumerate() {
