@@ -432,7 +432,7 @@ impl StablePage {
                     let text = egui::RichText::new(name).color(color);
                     let label = ui.add(egui::Label::new(text).extend());
                     if let Some(skill) = skill {
-                        label.on_hover_text(&skill.description);
+                        label.on_hover_text(skill.hover());
                     }
                     // A unique skill's level decides how strong it is.
                     if kind == Kind::Unique {
@@ -466,7 +466,7 @@ impl StablePage {
             for (&id, skill) in found {
                 if ui
                     .button(format!("+ {}", skill.name))
-                    .on_hover_text(&skill.description)
+                    .on_hover_text(skill.hover())
                     .clicked()
                 {
                     uma.skills.push(id);
@@ -826,7 +826,7 @@ fn spark_rows(
         for (n, spark) in list.iter_mut().enumerate() {
             let mut response = spark_chip(ui, spark, stars);
             if let Some(skill) = spark.skill.and_then(|id| skills.get(&id)) {
-                response = response.on_hover_text(&skill.description);
+                response = response.on_hover_text(skill.hover());
             }
             if response.clicked() {
                 spark.stars = spark.stars % 3 + 1;

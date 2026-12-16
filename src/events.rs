@@ -171,6 +171,7 @@ mod tests {
             fits: None,
             rarely: None,
             when: None,
+            stats: None,
             name: "In Body and Mind".into(),
             description: String::new(),
             rarity: 2,

@@ -27,6 +27,188 @@ pub struct Skill {
     /// lists imported before this was kept.
     #[serde(default)]
     pub when: Option<Vec<(String, String)>>,
+    /// The numbers behind it, for working out what it is worth. `None` in
+    /// lists imported before they were kept.
+    #[serde(default)]
+    pub stats: Option<Stats>,
+}
+
+/// What a skill does, as the game's database has it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stats {
+    /// Evaluation points in the Umamusume's rating.
+    pub points: u32,
+    /// What it costs in skill points, as it comes before any hint discount.
+    pub cost: Option<u32>,
+    /// Skills of one group replace each other: ○ and ◎ versions, for one.
+    pub group: u32,
+    /// Its place in the group.
+    pub group_rate: i32,
+    pub category: u32,
+    /// Running styles, distances and the like it is tagged with.
+    pub tags: Vec<u32>,
+    /// The game's priority between skills that could activate together.
+    pub priority: u32,
+    /// Each way it can activate; most skills have one.
+    pub ways: Vec<Way>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Way {
+    pub precondition: String,
+    pub condition: String,
+    /// Seconds at a 1000 m race; `None` for a lasting effect.
+    pub duration: Option<f32>,
+    /// Whether the duration grows with the race's length (it does for most).
+    pub scales: bool,
+    /// Seconds before it can activate again; the game's 500 means once.
+    pub cooldown: f32,
+    pub effects: Vec<Effect>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Effect {
+    /// The game's number for what it changes; `effect_name` tells it.
+    pub kind: u32,
+    /// In the game's own units: m/s for speeds, m/s² for acceleration, a
+    /// fraction of the endurance bar for recovery.
+    pub value: f32,
+    /// Who it affects, with `target_value`.
+    pub target: u32,
+    pub target_value: i64,
+}
+
+/// What the game's numbers for an effect stand for.
+pub fn effect_name(kind: u32) -> &'static str {
+    match kind {
+        1 => "Speed",
+        2 => "Stamina",
+        3 => "Power",
+        4 => "Guts",
+        5 => "Wit",
+        6 => "Runaway",
+        8 => "Vision",
+        9 => "Recovery",
+        10 | 14 => "Start delay",
+        13 => "Calm-down time",
+        21 => "Velocity",
+        22 => "Velocity (decays)",
+        27 => "Target speed",
+        28 => "Lane movement",
+        29 => "Rushing chance",
+        31 => "Acceleration",
+        501 | 502 => "Carnival bonus",
+        _ => "Other",
+    }
+}
+
+impl Effect {
+    /// The effect as a short phrase, such as "Target speed +0.35".
+    pub fn text(&self) -> String {
+        format!("{} {:+}", effect_name(self.kind), self.value)
+    }
+}
+
+impl Stats {
+    /// All the ways in a line, for showing on hover.
+    pub fn summary(&self) -> String {
+        let ways: Vec<String> = self
+            .ways
+            .iter()
+            .filter(|w| !w.effects.is_empty())
+            .map(|w| {
+                let effects: Vec<String> = w.effects.iter().map(Effect::text).collect();
+                match w.duration {
+                    Some(d) => format!("{} for {d}s", effects.join(", ")),
+                    None => effects.join(", "),
+                }
+            })
+            .collect();
+        let mut text = ways.join(" | ");
+        text += &format!("\n{} points", self.points);
+        if let Some(cost) = self.cost {
+            text += &format!(", {cost} skill points");
+        }
+        text
+    }
+}
+
+/// Reads the numbers of every skill, or nothing if this database has no such
+/// columns.
+fn read_stats(db: &Connection) -> Option<std::collections::HashMap<u32, Stats>> {
+    let costs: std::collections::HashMap<u32, u32> = db
+        .prepare("select id, need_skill_point from single_mode_skill_need_point")
+        .ok()
+        .map(|mut q| {
+            q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map(|rows| rows.flatten().collect())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let mut query = db.prepare("select * from skill_data").ok()?;
+    let rows = query
+        .query_map([], |r| {
+            let number = |name: &str| r.get::<_, i64>(name);
+            let text = |name: &str| r.get::<_, String>(name);
+            let id = number("id")? as u32;
+            let mut ways = Vec::new();
+            for way in 1..=2 {
+                let time = number(&format!("float_ability_time_{way}"))?;
+                let mut effects = Vec::new();
+                for slot in 1..=3 {
+                    let at = format!("{way}_{slot}");
+                    let kind = number(&format!("ability_type_{at}"))?;
+                    if kind == 0 {
+                        continue;
+                    }
+                    effects.push(Effect {
+                        kind: kind as u32,
+                        value: number(&format!("float_ability_value_{at}"))? as f32 / 10000.0,
+                        target: number(&format!("target_type_{at}"))? as u32,
+                        target_value: number(&format!("target_value_{at}"))?,
+                    });
+                }
+                if effects.is_empty() && time <= 0 {
+                    continue;
+                }
+                ways.push(Way {
+                    precondition: text(&format!("precondition_{way}"))?,
+                    condition: text(&format!("condition_{way}"))?,
+                    duration: (time > 0).then(|| time as f32 / 10000.0),
+                    scales: number(&format!("ability_time_usage_{way}"))? == 1,
+                    cooldown: number(&format!("float_cooldown_time_{way}"))? as f32 / 10000.0,
+                    effects,
+                });
+            }
+            // Tags are written like "101/301/403".
+            let tags = text("tag_id")?
+                .split('/')
+                .filter_map(|t| t.parse().ok())
+                .collect();
+            let stats = Stats {
+                points: number("grade_value")?.max(0) as u32,
+                cost: costs.get(&id).copied(),
+                group: number("group_id")? as u32,
+                group_rate: number("group_rate")? as i32,
+                category: number("skill_category")? as u32,
+                tags,
+                priority: number("priority")?.max(0) as u32,
+                ways,
+            };
+            Ok((id, stats))
+        })
+        .ok()?;
+    Some(rows.flatten().collect())
+}
+
+impl Skill {
+    /// The description, with the numbers behind it when they are known.
+    pub fn hover(&self) -> String {
+        match &self.stats {
+            Some(stats) => format!("{}\n\n{}", self.description, stats.summary()),
+            None => self.description.clone(),
+        }
+    }
 }
 
 pub type Skills = BTreeMap<u32, Skill>;
@@ -53,10 +235,17 @@ pub fn read(db: &Connection) -> Result<Skills> {
             rarity: r.get(1)?,
             name: r.get(2)?,
             description: r.get(3)?,
+            stats: None,
         };
         Ok((r.get(0)?, skill))
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut skills: Skills = rows.collect::<rusqlite::Result<_>>()?;
+    if let Some(mut stats) = read_stats(db) {
+        for (id, skill) in &mut skills {
+            skill.stats = stats.remove(id);
+        }
+    }
+    Ok(skills)
 }
 
 pub fn name(skills: &Skills, id: u32) -> String {
@@ -84,7 +273,7 @@ pub fn show(ui: &mut egui::Ui, skills: &Skills, id: u32, tag: Option<&str>, dim:
     ui.horizontal_wrapped(|ui| {
         let label = ui.colored_label(color, name(skills, id));
         if let Some(skill) = skills.get(&id) {
-            label.on_hover_text(&skill.description);
+            label.on_hover_text(skill.hover());
         }
         if let Some(limits) = skills.get(&id).and_then(deck::limits) {
             ui.weak(limits);
@@ -93,4 +282,32 @@ pub fn show(ui: &mut egui::Ui, skills: &Skills, id: u32, tag: Option<&str>, dim:
             ui.weak(tag);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::env;
+
+    use super::*;
+
+    #[test]
+    #[ignore = "needs UMAHELPER_MDB"]
+    fn numbers_of_real_skills() {
+        let Ok(path) = env::var("UMAHELPER_MDB") else {
+            return;
+        };
+        let db = Connection::open(path).unwrap();
+        let skills = read(&db).unwrap();
+        assert!(skills.values().all(|s| s.stats.is_some()));
+        // Corner Recovery ○:
+        let stats = skills[&200532].stats.as_ref().unwrap();
+        println!("{} {stats:#?}", skills[&200532].name);
+        let unique = skills[&100021].stats.as_ref().unwrap();
+        println!("{} {unique:#?}", skills[&100021].name);
+        let way = &stats.ways[0];
+        assert_eq!(way.duration, Some(1.2));
+        assert!(way.effects.iter().any(|e| e.kind == 31 && e.value == 0.2));
+        assert!(stats.cost.is_some());
+        println!("{}", skills[&100021].hover());
+    }
 }

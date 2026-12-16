@@ -464,7 +464,7 @@ fn skills_here(ui: &mut egui::Ui, uma: &StableUma, skills: &Skills, build: Build
         let text = if dim { text.weak() } else { text };
         let label = ui.label(text);
         if let Some(skill) = skill {
-            label.on_hover_text(&skill.description);
+            label.on_hover_text(skill.hover());
         }
     };
     ui.horizontal_wrapped(|ui| {

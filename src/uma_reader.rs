@@ -591,6 +591,7 @@ mod tests {
             fits: None,
             rarely: None,
             when: None,
+            stats: None,
         }
     }
 

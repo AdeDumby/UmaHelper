@@ -68,3 +68,5 @@ The reader was made from 16:10 PC screenshots of the Global version.
 Open the latest run under **Actions** and download `UmaHelper-windows`.
 
 To build it yourself: `cargo build --release`.
+
+Every skill now also keeps its numbers from the game's database (effects such as target speed, acceleration or recovery with their values, durations, cooldowns, activation conditions, evaluation points, skill point cost, group and tags), shown under its description when you hover it. They are saved in `skills.json`, and the program re-imports the game's lists by itself the first time it finds them missing.
