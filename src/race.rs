@@ -68,6 +68,14 @@ pub fn layout_of(track_id: u32, meters: u32, track: usize) -> Option<Layout> {
     })
 }
 
+/// The particular race that is run on this course, if it has been entered.
+pub fn event_for(track_id: u32, meters: u32, track: usize) -> Option<u16> {
+    let race = RACES
+        .iter()
+        .find(|r| r.track_id == track_id && r.meters == meters && r.track == track)?;
+    Some(race.id)
+}
+
 pub fn find(id: u16) -> Option<&'static Race> {
     RACES.iter().find(|r| r.id == id)
 }

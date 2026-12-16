@@ -1,14 +1,22 @@
 //! The "Race Simulator" page. For now: pick a course and its conditions and
 //! see the race laid out as a map, with its phases, slopes and corners.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
 
 use crate::{
     cards,
     course::{self, Course},
+    deck::{self, Build, Suits},
+    skills::Skills,
+    stable::{STATS, StableUma},
+    team,
+    trainees::{GROUPS, Trainees, grade},
 };
+
+/// The grade an aptitude should have to run well.
+const GOOD_GRADE: u8 = 7;
 
 const SEASONS: [&str; 4] = ["Spring", "Summer", "Autumn", "Winter"];
 const WEATHERS: [&str; 4] = ["Sunny", "Cloudy", "Rainy", "Snowy"];
@@ -31,12 +39,33 @@ pub struct SimulatorPage {
     season: usize,
     weather: usize,
     ground: usize,
+    /// The Stable Uma entered, by id, and the style she runs in.
+    entrant: Option<u64>,
+    style: Option<usize>,
+    /// The stats she should have, in the order of `STATS`.
+    minimums: [u16; 5],
+    minimums_file: PathBuf,
+}
+
+impl SimulatorPage {
+    pub fn new(dir: &Path) -> Self {
+        let file = dir.join("race_minimums.json");
+        Self {
+            minimums: cards::load(&file).unwrap_or_default(),
+            minimums_file: file,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for SimulatorPage {
     fn default() -> Self {
         Self {
             courses: None,
+            entrant: None,
+            style: None,
+            minimums: [0; 5],
+            minimums_file: PathBuf::new(),
             // Nakayama 2000m turf, as in the current Champions Meeting.
             course: 10504,
             track_id: 10005,
@@ -59,8 +88,28 @@ fn load(dir: &Path) -> Result<Vec<Course>, String> {
 }
 
 impl SimulatorPage {
-    pub fn show(&mut self, ui: &mut egui::Ui, dir: &Path) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        dir: &Path,
+        stable: &[StableUma],
+        umas: &Trainees,
+        skills: &Skills,
+    ) {
         let courses = self.courses.get_or_insert_with(|| load(dir)).clone();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            self.page(ui, courses, stable, umas, skills);
+        });
+    }
+
+    fn page(
+        &mut self,
+        ui: &mut egui::Ui,
+        courses: Result<Vec<Course>, String>,
+        stable: &[StableUma],
+        umas: &Trainees,
+        skills: &Skills,
+    ) {
         ui.heading("Race simulator");
         let courses = match courses {
             Ok(courses) => courses,
@@ -96,6 +145,156 @@ impl SimulatorPage {
         }
         ui.add_space(8.0);
         map(ui, course);
+        ui.add_space(12.0);
+        self.entrant(ui, course, stable, umas, skills);
+    }
+
+    fn entrant(
+        &mut self,
+        ui: &mut egui::Ui,
+        course: &Course,
+        stable: &[StableUma],
+        umas: &Trainees,
+        skills: &Skills,
+    ) {
+        let name = |u: &StableUma| {
+            let who = umas.get(u.trainee);
+            let tags = if u.tags.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", u.tags.join(", "))
+            };
+            format!(
+                "{}{tags}",
+                who.map_or_else(
+                    || "Unknown".to_owned(),
+                    |t| format!("{} {}", t.name, t.title)
+                )
+            )
+        };
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.strong("Entrant");
+            let shown = stable
+                .iter()
+                .find(|u| Some(u.id) == self.entrant)
+                .map_or_else(|| "Pick one from your Stable".to_owned(), name);
+            egui::ComboBox::from_id_salt("sim_entrant")
+                .width(360.0)
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for uma in stable {
+                        if ui
+                            .selectable_value(&mut self.entrant, Some(uma.id), name(uma))
+                            .clicked()
+                        {
+                            self.style = None;
+                        }
+                    }
+                });
+        });
+        if stable.is_empty() {
+            ui.weak("Your Stable is empty. Add an Uma there first.");
+        }
+        let Some(uma) = stable.iter().find(|u| Some(u.id) == self.entrant) else {
+            return;
+        };
+        let style = self
+            .style
+            .unwrap_or_else(|| team::best_style(uma.aptitudes.as_ref()));
+        ui.horizontal(|ui| {
+            ui.label("Running style");
+            egui::ComboBox::from_id_salt("sim_style")
+                .width(90.0)
+                .selected_text(GROUPS[2].1[style])
+                .show_ui(ui, |ui| {
+                    for (n, label) in GROUPS[2].1.iter().enumerate() {
+                        ui.selectable_value(&mut self.style, Some(n), *label);
+                    }
+                });
+        });
+        self.aptitudes(ui, uma, course, style);
+        self.stats(ui, uma);
+        let build = Build {
+            track: Some(usize::from(course.dirt)),
+            distance: Some(course.distance_group()),
+            style: Some(style),
+            event: course.event(),
+        };
+        skills_here(ui, uma, skills, build);
+    }
+
+    fn aptitudes(&self, ui: &mut egui::Ui, uma: &StableUma, course: &Course, style: usize) {
+        ui.add_space(4.0);
+        let Some(a) = &uma.aptitudes else {
+            ui.weak("No aptitudes yet: send her Umamusume Details screenshot in the Stable.");
+            return;
+        };
+        let wanted = [
+            (course.surface(), a.track[usize::from(course.dirt)]),
+            (course.class(), a.distance[course.distance_group()]),
+            (GROUPS[2].1[style], a.style[style]),
+        ];
+        ui.horizontal(|ui| {
+            ui.label("Aptitudes");
+            for (label, value) in wanted {
+                let color = if value >= GOOD_GRADE {
+                    Color32::from_rgb(90, 200, 100)
+                } else {
+                    Color32::from_rgb(235, 110, 90)
+                };
+                let mark = if value >= GOOD_GRADE { "✔" } else { "✘" };
+                ui.colored_label(color, format!("{mark} {label} {}", grade(value)));
+            }
+        });
+        if wanted.iter().all(|w| w.1 >= GOOD_GRADE) {
+            ui.weak("A or better in all three.");
+        } else {
+            ui.weak("Below A in at least one: she will run worse than her stats say.");
+        }
+    }
+
+    fn stats(&mut self, ui: &mut egui::Ui, uma: &StableUma) {
+        ui.add_space(4.0);
+        let before = self.minimums;
+        ui.horizontal(|ui| {
+            ui.label("Stats, with the minimum you want");
+        });
+        ui.horizontal(|ui| {
+            for (n, label) in STATS.iter().enumerate() {
+                ui.vertical(|ui| {
+                    ui.small(*label);
+                    let have = uma.stats[n];
+                    let need = self.minimums[n];
+                    let enough = have >= need;
+                    let color = if enough {
+                        Color32::from_rgb(90, 200, 100)
+                    } else {
+                        Color32::from_rgb(235, 110, 90)
+                    };
+                    ui.colored_label(color, format!("{have}"));
+                    ui.add(
+                        egui::DragValue::new(&mut self.minimums[n])
+                            .range(0..=2000)
+                            .prefix("min "),
+                    );
+                    if !enough {
+                        ui.small(format!("short by {}", need - have));
+                    }
+                });
+                ui.add_space(8.0);
+            }
+        });
+        if self.minimums.iter().all(|&m| m == 0) {
+            ui.weak("Set the minimums you want; the game itself sets none.");
+        } else if uma.stats.iter().zip(self.minimums).all(|(h, m)| *h >= m) {
+            ui.weak("She meets every minimum.");
+        }
+        if self.minimums != before
+            && let Err(e) = cards::save(&self.minimums_file, &self.minimums)
+        {
+            ui.colored_label(ui.visuals().warn_fg_color, format!("Couldn't save: {e:#}"));
+        }
     }
 
     fn choices(&mut self, ui: &mut egui::Ui, courses: &[Course]) {
@@ -170,6 +369,57 @@ impl SimulatorPage {
                             ui.selectable_value(value, i, *name);
                         }
                     });
+                ui.add_space(6.0);
+            }
+        });
+    }
+}
+
+/// Her skills that can work in this race, and those that can't. Unique skills
+/// show their level.
+fn skills_here(ui: &mut egui::Ui, uma: &StableUma, skills: &Skills, build: Build) {
+    let mut works = Vec::new();
+    let mut not = Vec::new();
+    for &id in &uma.skills {
+        match deck::suits(skills, id, build) {
+            Suits::No => not.push(id),
+            Suits::Yes | Suits::Tailored => works.push(id),
+        }
+    }
+    ui.add_space(4.0);
+    ui.strong(format!(
+        "{} of her {} skills can activate here",
+        works.len(),
+        uma.skills.len()
+    ));
+    if build.event.is_none() {
+        ui.weak("Judged by surface, distance and style only: this course's layout isn't entered.");
+    }
+    let chip = |ui: &mut egui::Ui, id: u32, dim: bool| {
+        let skill = skills.get(&id);
+        let mut text = skill.map_or("?".to_owned(), |s| s.name.clone());
+        if let Some(level) = uma.levels.get(&id) {
+            text += &format!(" Lv {level}");
+        }
+        let text = egui::RichText::new(text);
+        let text = if dim { text.weak() } else { text };
+        let label = ui.label(text);
+        if let Some(skill) = skill {
+            label.on_hover_text(&skill.description);
+        }
+    };
+    ui.horizontal_wrapped(|ui| {
+        for &id in &works {
+            chip(ui, id, false);
+            ui.add_space(6.0);
+        }
+    });
+    if !not.is_empty() {
+        ui.add_space(4.0);
+        ui.label(format!("Won't work here ({})", not.len()));
+        ui.horizontal_wrapped(|ui| {
+            for &id in &not {
+                chip(ui, id, true);
                 ui.add_space(6.0);
             }
         });

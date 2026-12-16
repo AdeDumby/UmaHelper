@@ -186,7 +186,7 @@ impl App {
             deck_page: DeckPage::new(dir),
             timer: Timer::new(dir),
             team_page: TeamPage::new(dir),
-            simulator_page: SimulatorPage::default(),
+            simulator_page: SimulatorPage::new(dir),
             stable_page: StablePage::new(dir),
             alarm_test: String::new(),
         };
@@ -212,7 +212,7 @@ impl App {
                 if let Some(path) = database {
                     let _ = fs::copy(path, self.dir.join("master.mdb"));
                 }
-                self.simulator_page = SimulatorPage::default();
+                self.simulator_page = SimulatorPage::new(&self.dir);
                 self.import_error.clear();
                 self.needs_import = needs_import(data, &self.dir);
             }
@@ -746,7 +746,18 @@ impl eframe::App for App {
                         self.stable_page.show(ui, &data.umas, &data.cards.skills);
                     }
                 }
-                Page::Simulator => self.simulator_page.show(ui, &self.dir),
+                Page::Simulator => {
+                    if let Ok(data) = &self.data {
+                        let stable = self.stable_page.umas();
+                        self.simulator_page.show(
+                            ui,
+                            &self.dir,
+                            stable,
+                            &data.umas,
+                            &data.cards.skills,
+                        );
+                    }
+                }
                 Page::Team => {
                     if let Ok(data) = &self.data {
                         self.team_page.show(ui, &data.umas);

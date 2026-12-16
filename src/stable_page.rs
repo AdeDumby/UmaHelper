@@ -55,6 +55,10 @@ impl StablePage {
         }
     }
 
+    pub fn umas(&self) -> &[StableUma] {
+        &self.stable.umas
+    }
+
     /// True while an Uma is waiting for screenshots.
     pub fn accepts_shots(&self) -> bool {
         self.waiting && self.selected.is_some()

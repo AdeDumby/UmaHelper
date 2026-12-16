@@ -48,6 +48,21 @@ impl Course {
         }
     }
 
+    /// The distance as `trainees::GROUPS` numbers them.
+    pub fn distance_group(&self) -> usize {
+        match self.meters {
+            0..=1400 => 0,
+            1401..=1800 => 1,
+            1801..=2400 => 2,
+            _ => 3,
+        }
+    }
+
+    /// The particular race run here, if it is known.
+    pub fn event(&self) -> Option<u16> {
+        race::event_for(self.track_id, self.meters, usize::from(self.dirt))
+    }
+
     pub fn layout_name(&self) -> Option<&'static str> {
         match self.layout {
             2 => Some("Inner"),
