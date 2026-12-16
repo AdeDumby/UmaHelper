@@ -51,6 +51,7 @@ textures! {
     NavCards => "nav_cards.png",
     NavDeck => "nav_deck.png",
     NavTeam => "nav_team.png",
+    NavSimulator => "nav_simulator.png",
     NavSettings => "nav_settings.png",
     NavTimer => "nav_timer.png",
     StarFull => "star_full.png",
