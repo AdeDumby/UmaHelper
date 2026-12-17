@@ -205,7 +205,13 @@ impl Skill {
     /// The description, with the numbers behind it when they are known.
     pub fn hover(&self) -> String {
         match &self.stats {
-            Some(stats) => format!("{}\n\n{}", self.description, stats.summary()),
+            Some(stats) => {
+                let mut text = format!("{}\n\n{}", self.description, stats.summary());
+                if let Some(line) = self.worth_line(2000) {
+                    text += &format!("\n{line}");
+                }
+                text
+            }
             None => self.description.clone(),
         }
     }

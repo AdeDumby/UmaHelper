@@ -18,7 +18,7 @@ use crate::{
     },
     race,
     scroll::LeftScroll,
-    skills,
+    skill_score, skills,
     textures::{Texture, Textures, game_font},
     trainees::{GROUPS, Trainees, grade},
 };
@@ -28,6 +28,7 @@ enum Order {
     #[default]
     Tailored,
     Skills,
+    Value,
     Friendship,
     Training,
     Race,
@@ -35,9 +36,10 @@ enum Order {
 }
 
 impl Order {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Tailored,
         Self::Skills,
+        Self::Value,
         Self::Friendship,
         Self::Training,
         Self::Race,
@@ -48,6 +50,7 @@ impl Order {
         match self {
             Self::Tailored => "Skills made for this race",
             Self::Skills => "Skills that work",
+            Self::Value => "Skill value (rough metres)",
             Self::Friendship => "Friendship Bonus",
             Self::Training => "Training Effectiveness",
             Self::Race => "Race Bonus",
@@ -69,6 +72,8 @@ struct Listed<'a> {
     card: &'a Card,
     skills: Vec<(u32, Suits)>,
     tailored: usize,
+    /// What its skills are worth here, in tenths of a metre.
+    value: i32,
 }
 
 impl Listed<'_> {
@@ -82,6 +87,7 @@ impl Listed<'_> {
         let (first, second) = match order {
             Order::Tailored => (self.tailored as i32, count),
             Order::Skills => (count, self.tailored as i32),
+            Order::Value => (self.value, count),
             _ => (boost(order.label()), self.tailored as i32),
         };
         (first, second, self.card.rarity)
@@ -328,10 +334,15 @@ impl DeckPage {
             .map(|card| {
                 let skills = deck::card_skills(cards, card, build);
                 let tailored = skills.iter().filter(|s| s.1 == Suits::Tailored).count();
+                let value = skills
+                    .iter()
+                    .map(|&(id, _)| skill_score::value(&cards.skills, id, build))
+                    .sum::<f32>();
                 Listed {
                     card,
                     skills,
                     tailored,
+                    value: (value * 10.0).round() as i32,
                 }
             })
             .collect();
@@ -737,8 +748,9 @@ fn deck_skills(ui: &mut egui::Ui, cards: &Cards, umas: &Trainees, deck: &Deck) {
         .into_iter()
         .map(|(id, count)| (id, count, deck::suits(&cards.skills, id, deck.build)))
         .collect();
-    // Gold first, then those more cards offer.
-    list.sort_by_key(|&(id, count, _)| std::cmp::Reverse((rarity(id), count)));
+    // Worth the most first, then those more cards offer.
+    let worth = |id| (skill_score::value(&cards.skills, id, deck.build) * 10.0) as i32;
+    list.sort_by_key(|&(id, count, _)| std::cmp::Reverse((worth(id), rarity(id), count)));
     let useful = list.iter().filter(|s| s.2 != Suits::No).count();
     ui.label(format!("{useful} of {} can activate here.", list.len()));
     ui.add_space(4.0);

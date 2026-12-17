@@ -70,3 +70,5 @@ Open the latest run under **Actions** and download `UmaHelper-windows`.
 To build it yourself: `cargo build --release`.
 
 Every skill now also keeps its numbers from the game's database (effects such as target speed, acceleration or recovery with their values, durations, cooldowns, activation conditions, evaluation points, skill point cost, group and tags), shown under its description when you hover it. They are saved in `skills.json`, and the program re-imports the game's lists by itself the first time it finds them missing.
+
+Each skill also gets a rough **worth in metres** (`src/skill_score.rs`, method and guesses in `docs/SKILLS.md`): target speed and instant speed times how long it lasts in a race of that length (cut short by the finish, from where its conditions say it fires), acceleration for its first few seconds, and a share of recovery. It shows when you hover a skill, and the Deck page can sort cards, and the deck's skills, by it.

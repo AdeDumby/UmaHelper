@@ -12,7 +12,7 @@ pub struct Race {
     /// As `trainees::GROUPS` numbers them.
     pub track: usize,
     pub distance: usize,
-    meters: u32,
+    pub meters: u32,
     /// The rest as the game's database numbers them.
     track_id: u32,
     rotation: u32,
