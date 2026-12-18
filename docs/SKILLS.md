@@ -118,3 +118,13 @@ other than 1, and the exact conversion between endurance and speed.
 ## Stat targets
 
 `src/targets.rs` gives the stats to aim for from the race length and running style: stamina (Prydwen's URA table, with the gold-skill rows added back at about 240 each; GameTora's PvP table agrees), guts (the point where guts beats stamina), and the baseline 1200 speed, 1200 power, 600 wit. Each gold recovery skill that will trigger lowers stamina by 200 (240 over 2400 m). Other lengths are interpolated.
+
+## Effective average stats (EAS)
+
+`src/eas.rs` adds to her shown stats what her skills (those that suit the race) give:
+
+- Recovery (a fraction of the endurance bar) becomes stamina: fraction × (distance / (0.8 × style factor) + her stamina). A gold recovery of 0.055 comes to about 220 on 2400 m, matching GameTora's "about 200 per gold recovery".
+- Skills that lend stats (kinds 1 to 5) add them as they are.
+- Every other gain in metres (see above) becomes Speed at 40 Speed per metre, from the community rule of thumb that 100 Speed is about 0.1 s, about 2.5 m, over a race.
+
+The Race page compares EAS with the recommended stats, which therefore no longer need the gold-skill adjustment.

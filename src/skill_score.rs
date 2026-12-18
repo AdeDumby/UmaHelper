@@ -134,8 +134,34 @@ fn effect_metres(kind: u32, value: f32, duration: f32, meters: u32, style: Optio
     }
 }
 
-/// What one way of activating is worth over a race of this length, in metres.
-fn way_worth(way: &Way, meters: u32, style: Option<usize>) -> f32 {
+/// What a way of activating gives, kept apart by kind: recovery and lent
+/// stats are told in their own units so they can be turned into stats later.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Parts {
+    /// Metres from everything but the two below.
+    pub metres: f32,
+    /// Endurance recovered, as a fraction of the bar.
+    pub recovery: f32,
+    /// Stat points lent for the race, in the order of `STATS`.
+    pub passive: [f32; 5],
+}
+
+impl Parts {
+    /// All of it as metres, as `worth` counts it.
+    fn total(&self, meters: u32) -> f32 {
+        let bar = meters as f32 + 0.8 * TYPICAL_STAMINA;
+        let healed = self.recovery * bar * METRES_PER_HP * RECOVERY_USEFUL;
+        let lent: f32 = self
+            .passive
+            .iter()
+            .zip(STAT_METRES)
+            .map(|(v, m)| v * m)
+            .sum();
+        self.metres + healed + lent
+    }
+}
+
+fn way_parts(way: &Way, meters: u32, style: Option<usize>) -> Parts {
     let remaining = (1.0 - start_fraction(way, meters)) * meters as f32 / SPEED;
     let seconds = |scales: bool, base: f32| {
         let full = if scales {
@@ -146,28 +172,46 @@ fn way_worth(way: &Way, meters: u32, style: Option<usize>) -> f32 {
         full.min(remaining)
     };
     let duration = way.duration.map_or(remaining, |d| seconds(way.scales, d));
-    let mut total = 0.0;
+    let mut parts = Parts::default();
     for effect in &way.effects {
-        let mine = effect_metres(effect.kind, effect.value, duration, meters, style);
-        total += if matches!(effect.target, 1 | 22) {
-            mine
+        let mine = matches!(effect.target, 1 | 22);
+        let sign = if mine {
+            1.0
         } else {
             // On someone else it works the other way round: hindering a rival
             // helps, helping one hurts, and only a share of them matters.
-            -mine * RIVAL_SHARE * care(DEBUFF_CARE, style)
+            -RIVAL_SHARE * care(DEBUFF_CARE, style)
         };
+        match effect.kind {
+            9 if mine => parts.recovery += effect.value,
+            kind @ 1..=5 if mine => parts.passive[kind as usize - 1] += effect.value,
+            kind => {
+                parts.metres += sign * effect_metres(kind, effect.value, duration, meters, style);
+            }
+        }
     }
-    total
+    parts
+}
+
+/// What a skill gives in a race this long, by kind: its best way.
+pub fn parts(stats: &Stats, meters: u32, style: Option<usize>) -> Parts {
+    stats
+        .ways
+        .iter()
+        .map(|w| way_parts(w, meters, style))
+        .fold(Parts::default(), |best, p| {
+            if p.total(meters) > best.total(meters) {
+                p
+            } else {
+                best
+            }
+        })
 }
 
 /// What a skill is worth in a race this long, for a running style (Front,
 /// Pace, Late or End; `None` for an average of them): the best of its ways.
 pub fn worth(stats: &Stats, meters: u32, style: Option<usize>) -> f32 {
-    stats
-        .ways
-        .iter()
-        .map(|w| way_worth(w, meters, style))
-        .fold(0.0, f32::max)
+    parts(stats, meters, style).total(meters)
 }
 
 /// The skill's worth in the race the build describes, or nothing if it can't

@@ -12,6 +12,7 @@ use crate::{
     cards,
     course::{self, Course},
     deck::{self, Build, Suits},
+    eas,
     layouts::{self, Layout, Layouts},
     skills::Skills,
     stable::{STATS, StableUma},
@@ -50,8 +51,6 @@ pub struct SimulatorPage {
     /// The stats she should have, in the order of `STATS`.
     minimums: [u16; 5],
     minimums_file: PathBuf,
-    /// Gold recovery skills she'll trigger, which lower the stamina to aim for.
-    golds: u32,
     layouts: Layouts,
     /// The download of the course data, while it runs.
     fetching: Option<mpsc::Receiver<Result<(), String>>>,
@@ -67,7 +66,6 @@ impl SimulatorPage {
         Self {
             minimums: cards::load(&file).unwrap_or_default(),
             minimums_file: file,
-            golds: 0,
             layouts: Layouts::open(&dir.join(LAYOUT_FILE)),
             ..Self::default()
         }
@@ -82,7 +80,6 @@ impl Default for SimulatorPage {
             style: None,
             minimums: [0; 5],
             minimums_file: PathBuf::new(),
-            golds: 0,
             layouts: Layouts::default(),
             fetching: None,
             fetch_error: String::new(),
@@ -277,7 +274,13 @@ impl SimulatorPage {
                 });
         });
         self.aptitudes(ui, uma, course, style);
-        self.stats(ui, uma, course.meters, style);
+        let build = Build {
+            track: Some(usize::from(course.dirt)),
+            distance: Some(course.distance_group()),
+            style: Some(style),
+            event: course.event(),
+        };
+        self.stats(ui, uma, skills, course.meters, build);
         let build = Build {
             track: Some(usize::from(course.dirt)),
             distance: Some(course.distance_group()),
@@ -317,17 +320,20 @@ impl SimulatorPage {
         }
     }
 
-    fn stats(&mut self, ui: &mut egui::Ui, uma: &StableUma, meters: u32, style: usize) {
+    fn stats(
+        &mut self,
+        ui: &mut egui::Ui,
+        uma: &StableUma,
+        skills: &Skills,
+        meters: u32,
+        build: Build,
+    ) {
         ui.add_space(4.0);
         let before = self.minimums;
-        let aim = targets::stats(meters, style, self.golds);
+        let aim = targets::stats(meters, build.style.unwrap_or(2), 0);
+        let effective = eas::effective(uma, skills, build);
         ui.horizontal(|ui| {
-            ui.label("Stats, with the minimum you want");
-            ui.add(
-                egui::DragValue::new(&mut self.golds)
-                    .range(0..=3)
-                    .suffix(" gold recovery"),
-            );
+            ui.label("Effective average stats, with the minimum you want");
             if ui.button("Use the recommended").clicked() {
                 self.minimums = aim;
             }
@@ -336,7 +342,7 @@ impl SimulatorPage {
             for (n, label) in STATS.iter().enumerate() {
                 ui.vertical(|ui| {
                     ui.small(*label);
-                    let have = uma.stats[n];
+                    let have = effective[n].round() as u16;
                     let need = self.minimums[n];
                     let enough = have >= need;
                     let color = if enough {
@@ -344,7 +350,12 @@ impl SimulatorPage {
                     } else {
                         Color32::from_rgb(235, 110, 90)
                     };
-                    ui.colored_label(color, format!("{have} / {}", aim[n]));
+                    ui.colored_label(color, format!("{have} / {}", aim[n]))
+                        .on_hover_text(format!(
+                            "Shown {}, skills add {:+}",
+                            uma.stats[n],
+                            have as i32 - i32::from(uma.stats[n])
+                        ));
                     ui.add(
                         egui::DragValue::new(&mut self.minimums[n])
                             .range(0..=2000)
@@ -357,7 +368,11 @@ impl SimulatorPage {
                 ui.add_space(8.0);
             }
         });
-        if uma.stats.iter().zip(self.minimums).all(|(h, m)| *h >= m) {
+        if effective
+            .iter()
+            .zip(self.minimums)
+            .all(|(h, m)| h.round() as u16 >= m)
+        {
             ui.weak("She meets every minimum.");
         }
         if self.minimums != before
