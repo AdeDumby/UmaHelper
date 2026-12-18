@@ -80,8 +80,62 @@ fn start_fraction(way: &Way, meters: u32) -> f32 {
     if stated { at } else { 0.5 }
 }
 
+/// How much each style cares about a late start, in the order Front, Pace,
+/// Late, End: a front runner who loses a moment is stuck behind, an End runner
+/// has the whole race to make it up.
+const DELAY_CARE: [f32; 4] = [4.0, 2.0, 1.0, 0.5];
+/// Metres per metre of sight, by style: those at the back need to see the gaps.
+const VISION_CARE: [f32; 4] = [0.05, 0.1, 0.2, 0.3];
+/// Metres per (m/s of sideways speed times second), by style: the same reason.
+const LANE_CARE: [f32; 4] = [2.0, 5.0, 10.0, 15.0];
+/// How much a style gains from holding others back: a front runner has nobody
+/// in front to hold.
+const DEBUFF_CARE: [f32; 4] = [0.2, 0.7, 1.0, 1.0];
+/// Slowing or hindering a rival helps only as far as that rival is the one in
+/// the way.
+const RIVAL_SHARE: f32 = 0.3;
+/// The delay at the gate averages this many seconds (it is 0 to 0.1).
+const AVERAGE_DELAY: f32 = 0.05;
+/// Metres lost when a runner gets rushed, for the chance of it.
+const RUSH_METRES: f32 = 30.0;
+
+/// A weight for the style, or the average of the four when it isn't known.
+fn care(table: [f32; 4], style: Option<usize>) -> f32 {
+    match style.and_then(|s| table.get(s)) {
+        Some(&c) => c,
+        None => table.iter().sum::<f32>() / 4.0,
+    }
+}
+
+/// What one effect is worth to the runner it lands on, in metres.
+fn effect_metres(kind: u32, value: f32, duration: f32, meters: u32, style: Option<usize>) -> f32 {
+    match kind {
+        27 | 21 => value * duration,
+        22 => value * duration * VELOCITY_KEPT,
+        31 => {
+            let t = duration.min(ACCEL_SECONDS);
+            0.5 * value * t * t
+        }
+        9 => {
+            let bar = meters as f32 + 0.8 * TYPICAL_STAMINA;
+            value * bar * METRES_PER_HP * RECOVERY_USEFUL
+        }
+        kind @ 1..=5 => value * STAT_METRES[kind as usize - 1],
+        // Sight, for as long as it lasts.
+        8 => value * care(VISION_CARE, style) * duration / (meters as f32 / SPEED),
+        28 => value * duration * care(LANE_CARE, style),
+        // The delay is multiplied (10): under 1 is a better start.
+        10 => (1.0 - value) * AVERAGE_DELAY * SPEED * care(DELAY_CARE, style),
+        // Or set to a value (14): above the average is a worse start.
+        14 => (AVERAGE_DELAY - value) * SPEED * care(DELAY_CARE, style),
+        // Chance of rushing, in per cent: less is better.
+        29 => -value / 100.0 * RUSH_METRES,
+        _ => 0.0,
+    }
+}
+
 /// What one way of activating is worth over a race of this length, in metres.
-fn way_worth(way: &Way, meters: u32) -> f32 {
+fn way_worth(way: &Way, meters: u32, style: Option<usize>) -> f32 {
     let remaining = (1.0 - start_fraction(way, meters)) * meters as f32 / SPEED;
     let seconds = |scales: bool, base: f32| {
         let full = if scales {
@@ -94,37 +148,25 @@ fn way_worth(way: &Way, meters: u32) -> f32 {
     let duration = way.duration.map_or(remaining, |d| seconds(way.scales, d));
     let mut total = 0.0;
     for effect in &way.effects {
-        // Effects on other runners are not worth anything to this one.
-        let others = !matches!(effect.target, 1 | 22);
-        if others && !matches!(effect.kind, 1..=5) {
-            continue;
-        }
-        total += match effect.kind {
-            27 => effect.value * duration,
-            21 => effect.value * duration,
-            22 => effect.value * duration * VELOCITY_KEPT,
-            31 => {
-                let t = duration.min(ACCEL_SECONDS);
-                0.5 * effect.value * t * t
-            }
-            9 => {
-                let bar = meters as f32 + 0.8 * TYPICAL_STAMINA;
-                effect.value * bar * METRES_PER_HP * RECOVERY_USEFUL
-            }
-            kind @ 1..=5 => effect.value * STAT_METRES[kind as usize - 1],
-            _ => 0.0,
+        let mine = effect_metres(effect.kind, effect.value, duration, meters, style);
+        total += if matches!(effect.target, 1 | 22) {
+            mine
+        } else {
+            // On someone else it works the other way round: hindering a rival
+            // helps, helping one hurts, and only a share of them matters.
+            -mine * RIVAL_SHARE * care(DEBUFF_CARE, style)
         };
     }
     total
 }
 
-/// What a skill is worth in a race this long, whatever the Uma's style: the
-/// best of its ways.
-pub fn worth(stats: &Stats, meters: u32) -> f32 {
+/// What a skill is worth in a race this long, for a running style (Front,
+/// Pace, Late or End; `None` for an average of them): the best of its ways.
+pub fn worth(stats: &Stats, meters: u32, style: Option<usize>) -> f32 {
     stats
         .ways
         .iter()
-        .map(|w| way_worth(w, meters))
+        .map(|w| way_worth(w, meters, style))
         .fold(0.0, f32::max)
 }
 
@@ -136,7 +178,7 @@ pub fn value(skills: &Skills, id: u32, build: Build) -> f32 {
     };
     match suits(skills, id, build) {
         Suits::No => 0.0,
-        _ => worth(stats, meters(build)),
+        _ => worth(stats, meters(build), build.style),
     }
 }
 
@@ -144,7 +186,7 @@ impl Skill {
     /// A line for hover: what it is worth over a standard race.
     pub fn worth_line(&self, meters: u32) -> Option<String> {
         let stats = self.stats.as_ref()?;
-        let metres = worth(stats, meters);
+        let metres = worth(stats, meters, None);
         (metres.abs() >= 0.05)
             .then(|| format!("About {metres:.1} m gained over {meters} m (rough)"))
     }
@@ -159,7 +201,7 @@ mod tests {
         Stats {
             ways: vec![Way {
                 condition: condition.into(),
-                duration: Some(base),
+                duration: (base > 0.0).then_some(base),
                 scales: true,
                 cooldown: 500.0,
                 effects,
@@ -182,33 +224,51 @@ mod tests {
     fn target_speed_is_speed_times_time() {
         // +0.35 m/s for 5 s at 1000 m, so 10 s at 2000 m, from the start.
         let stats = skill("phase==0", 5.0, vec![effect(27, 0.35)]);
-        assert!((worth(&stats, 2000) - 3.5).abs() < 0.01);
+        assert!((worth(&stats, 2000, None) - 3.5).abs() < 0.01);
     }
 
     #[test]
     fn late_skills_are_cut_by_the_finish() {
         // At 85 % of 1200 m there are 180 m, about 10.6 s, left, but the skill lasts 6 s.
         let stats = skill("is_last_straight==1", 5.0, vec![effect(27, 0.5)]);
-        let at_1200 = worth(&stats, 1200);
+        let at_1200 = worth(&stats, 1200, None);
         assert!((at_1200 - 0.5 * 6.0).abs() < 0.01, "{at_1200}");
         // At 3000 m only 450 m are left, 26 s, so the 15 s still fit.
-        let at_3000 = worth(&stats, 3000);
+        let at_3000 = worth(&stats, 3000, None);
         assert!((at_3000 - 0.5 * 15.0).abs() < 0.01, "{at_3000}");
     }
 
     #[test]
-    fn effects_on_others_are_ignored() {
-        let mut stats = skill("", 5.0, vec![effect(27, 0.35)]);
+    fn hindering_others_helps_the_ones_behind() {
+        // A slowdown of rivals is worth more to an End runner than a front one.
+        let mut stats = skill("phase==1", 5.0, vec![effect(21, -0.2)]);
         stats.ways[0].effects[0].target = 9;
-        assert_eq!(worth(&stats, 2000), 0.0);
+        let front = worth(&stats, 2000, Some(0));
+        let end = worth(&stats, 2000, Some(3));
+        assert!(front > 0.0 && end > front * 4.0, "{front} {end}");
+        // And the same effect as a buff to others is a loss.
+        stats.ways[0].effects[0].value = 0.2;
+        assert!(worth(&stats, 2000, Some(3)) == 0.0);
+    }
+
+    #[test]
+    fn start_delay_matters_up_front_and_sight_at_the_back() {
+        let delay = skill("", 0.0, vec![effect(10, 0.4)]);
+        let (front, end) = (worth(&delay, 2000, Some(0)), worth(&delay, 2000, Some(3)));
+        assert!(front > end * 7.0, "{front} {end}");
+        let sight = skill("", 0.0, vec![effect(8, 10.0)]);
+        let (front, end) = (worth(&sight, 2000, Some(0)), worth(&sight, 2000, Some(3)));
+        assert!(end > front * 5.0, "{front} {end}");
+        let lane = skill("", 5.0, vec![effect(28, 0.035)]);
+        assert!(worth(&lane, 2000, Some(3)) > worth(&lane, 2000, Some(0)) * 5.0);
     }
 
     #[test]
     fn recovery_and_acceleration_count() {
         let heal = skill("phase==2", 0.0, vec![effect(9, 0.05)]);
-        assert!(worth(&heal, 2000) > 1.0);
+        assert!(worth(&heal, 2000, None) > 1.0);
         let accel = skill("", 3.0, vec![effect(31, 0.2)]);
-        assert!(worth(&accel, 2000) > 0.0);
+        assert!(worth(&accel, 2000, None) > 0.0);
     }
 }
 
@@ -228,7 +288,13 @@ mod real {
         let skills = crate::skills::read(&db).unwrap();
         let mut list: Vec<(f32, u8, &str)> = skills
             .values()
-            .filter_map(|s| Some((worth(s.stats.as_ref()?, 2000), s.rarity, s.name.as_str())))
+            .filter_map(|s| {
+                Some((
+                    worth(s.stats.as_ref()?, 2000, None),
+                    s.rarity,
+                    s.name.as_str(),
+                ))
+            })
             .collect();
         list.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (v, r, n) in list.iter().take(25) {

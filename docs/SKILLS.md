@@ -105,3 +105,12 @@ before relying on it: the meaning of target types other than 1 (self) (the data
 has 9, 10, 18 to 23, which seem to be other runners ahead, behind or nearby),
 how value scaling by skill level works for the rare skills with a `value_usage`
 other than 1, and the exact conversion between endurance and speed.
+
+## Worth by running style
+
+`skill_score::worth` takes the running style (Front, Pace, Late, End; `None` averages them):
+
+- Start delay (kinds 10 and 14) is weighted 4 / 2 / 1 / 0.5: a front runner loses the most from a late gate.
+- Vision (8) is weighted 0.05 / 0.1 / 0.2 / 0.3 and lane movement (28) 2 / 5 / 10 / 15: the further back, the more it matters.
+- Effects landing on other runners count the other way round (hindering rivals is a gain, helping them a loss), scaled by 0.3 (only some rivals are in the way) and by 0.2 / 0.7 / 1 / 1 by style.
+- All weights are guesses, kept as constants at the top of the file.
