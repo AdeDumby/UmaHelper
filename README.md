@@ -3,6 +3,8 @@
 A standalone Windows app that keeps track of an Umamusume account from screenshots.
 It never clicks, types in or otherwise touches the game.
 
+- Race page: each stat shows what she has against the recommended amount for that course and running style, and a button fills the minimums with it.
+
 ## Now
 
 The **Import** page asks you to import the card and Uma lists from the game's `master.mdb` (read only)

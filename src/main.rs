@@ -29,6 +29,7 @@ mod sparks;
 mod stable;
 mod stable_page;
 mod store;
+mod targets;
 mod team;
 mod team_page;
 mod templates;

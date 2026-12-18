@@ -15,7 +15,7 @@ use crate::{
     layouts::{self, Layout, Layouts},
     skills::Skills,
     stable::{STATS, StableUma},
-    team,
+    targets, team,
     trainees::{GROUPS, Trainees, grade},
 };
 
@@ -50,6 +50,8 @@ pub struct SimulatorPage {
     /// The stats she should have, in the order of `STATS`.
     minimums: [u16; 5],
     minimums_file: PathBuf,
+    /// Gold recovery skills she'll trigger, which lower the stamina to aim for.
+    golds: u32,
     layouts: Layouts,
     /// The download of the course data, while it runs.
     fetching: Option<mpsc::Receiver<Result<(), String>>>,
@@ -65,6 +67,7 @@ impl SimulatorPage {
         Self {
             minimums: cards::load(&file).unwrap_or_default(),
             minimums_file: file,
+            golds: 0,
             layouts: Layouts::open(&dir.join(LAYOUT_FILE)),
             ..Self::default()
         }
@@ -79,6 +82,7 @@ impl Default for SimulatorPage {
             style: None,
             minimums: [0; 5],
             minimums_file: PathBuf::new(),
+            golds: 0,
             layouts: Layouts::default(),
             fetching: None,
             fetch_error: String::new(),
@@ -273,7 +277,7 @@ impl SimulatorPage {
                 });
         });
         self.aptitudes(ui, uma, course, style);
-        self.stats(ui, uma);
+        self.stats(ui, uma, course.meters, style);
         let build = Build {
             track: Some(usize::from(course.dirt)),
             distance: Some(course.distance_group()),
@@ -313,11 +317,20 @@ impl SimulatorPage {
         }
     }
 
-    fn stats(&mut self, ui: &mut egui::Ui, uma: &StableUma) {
+    fn stats(&mut self, ui: &mut egui::Ui, uma: &StableUma, meters: u32, style: usize) {
         ui.add_space(4.0);
         let before = self.minimums;
+        let aim = targets::stats(meters, style, self.golds);
         ui.horizontal(|ui| {
             ui.label("Stats, with the minimum you want");
+            ui.add(
+                egui::DragValue::new(&mut self.golds)
+                    .range(0..=3)
+                    .suffix(" gold recovery"),
+            );
+            if ui.button("Use the recommended").clicked() {
+                self.minimums = aim;
+            }
         });
         ui.horizontal(|ui| {
             for (n, label) in STATS.iter().enumerate() {
@@ -331,7 +344,7 @@ impl SimulatorPage {
                     } else {
                         Color32::from_rgb(235, 110, 90)
                     };
-                    ui.colored_label(color, format!("{have}"));
+                    ui.colored_label(color, format!("{have} / {}", aim[n]));
                     ui.add(
                         egui::DragValue::new(&mut self.minimums[n])
                             .range(0..=2000)
@@ -344,9 +357,7 @@ impl SimulatorPage {
                 ui.add_space(8.0);
             }
         });
-        if self.minimums.iter().all(|&m| m == 0) {
-            ui.weak("Set the minimums you want; the game itself sets none.");
-        } else if uma.stats.iter().zip(self.minimums).all(|(h, m)| *h >= m) {
+        if uma.stats.iter().zip(self.minimums).all(|(h, m)| *h >= m) {
             ui.weak("She meets every minimum.");
         }
         if self.minimums != before

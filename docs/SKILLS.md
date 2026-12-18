@@ -114,3 +114,7 @@ other than 1, and the exact conversion between endurance and speed.
 - Vision (8) is weighted 0.05 / 0.1 / 0.2 / 0.3 and lane movement (28) 2 / 5 / 10 / 15: the further back, the more it matters.
 - Effects landing on other runners count the other way round (hindering rivals is a gain, helping them a loss), scaled by 0.3 (only some rivals are in the way) and by 0.2 / 0.7 / 1 / 1 by style.
 - All weights are guesses, kept as constants at the top of the file.
+
+## Stat targets
+
+`src/targets.rs` gives the stats to aim for from the race length and running style: stamina (Prydwen's URA table, with the gold-skill rows added back at about 240 each; GameTora's PvP table agrees), guts (the point where guts beats stamina), and the baseline 1200 speed, 1200 power, 600 wit. Each gold recovery skill that will trigger lowers stamina by 200 (240 over 2400 m). Other lengths are interpolated.
