@@ -125,6 +125,7 @@ other than 1, and the exact conversion between endurance and speed.
 
 - Recovery (a fraction of the endurance bar) becomes stamina: fraction × (distance / (0.8 × style factor) + her stamina). A gold recovery of 0.055 comes to about 220 on 2400 m, matching GameTora's "about 200 per gold recovery".
 - Skills that lend stats (kinds 1 to 5) add them as they are.
+- Everything but lent stats is scaled by the chance the skill triggers, 100 - 9000 / Wit per cent (85% at 600 Wit).
 - Every other gain in metres (see above) becomes Speed at 40 Speed per metre, from the community rule of thumb that 100 Speed is about 0.1 s, about 2.5 m, over a race.
 
 The Race page compares EAS with the recommended stats, which therefore no longer need the gold-skill adjustment.
