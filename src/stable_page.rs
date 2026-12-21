@@ -25,6 +25,8 @@ use crate::{
 const GREEN: Color32 = Color32::from_rgb(120, 205, 10);
 const BROWN: Color32 = Color32::from_rgb(121, 64, 22);
 
+/// The narrowest a card in the Stable list is made.
+const CARD_WIDTH: f32 = 318.0;
 const PORTRAIT: egui::Vec2 = vec2(48.0, 53.0);
 
 #[derive(Default)]
@@ -166,20 +168,29 @@ impl StablePage {
         }
         let mut clicked = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
-            // Top-aligned: centred cards of different heights step down the row.
-            let layout = egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true);
-            ui.with_layout(layout, |ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                for uma in &self.stable.umas {
-                    if self.filter.as_ref().is_some_and(|f| !uma.has_tag(f)) {
-                        continue;
+            // Rows are laid out by hand: a wrapping layout lets a card that
+            // doesn't fit run on under the side panel.
+            let gap = 8.0;
+            let room = ui.available_width() - 8.0;
+            let columns = (((room + gap) / (CARD_WIDTH + gap)).floor() as usize).max(1);
+            let width = ((room - gap * (columns - 1) as f32) / columns as f32).max(120.0);
+            ui.spacing_mut().item_spacing = vec2(gap, gap);
+            let shown: Vec<&StableUma> = self
+                .stable
+                .umas
+                .iter()
+                .filter(|u| self.filter.as_ref().is_none_or(|f| u.has_tag(f)))
+                .collect();
+            for row in shown.chunks(columns) {
+                ui.horizontal_top(|ui| {
+                    for uma in row {
+                        let on = self.selected == Some(uma.id);
+                        if Self::card(&mut self.textures, ui, umas, uma, on, width) {
+                            clicked = Some(uma.id);
+                        }
                     }
-                    let on = self.selected == Some(uma.id);
-                    if Self::card(&mut self.textures, ui, umas, uma, on) {
-                        clicked = Some(uma.id);
-                    }
-                }
-            });
+                });
+            }
         });
         if let Some(id) = clicked {
             self.selected = Some(id);
@@ -195,6 +206,7 @@ impl StablePage {
         umas: &Trainees,
         uma: &StableUma,
         on: bool,
+        width: f32,
     ) -> bool {
         let name = umas.get(uma.trainee).map_or_else(
             || "Unknown".to_owned(),
@@ -204,7 +216,7 @@ impl StablePage {
         let stroke = if on {
             Stroke::new(2.0, accent)
         } else {
-            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)
+            Stroke::new(2.0, ui.visuals().widgets.noninteractive.bg_stroke.color)
         };
         let fill = if on {
             accent.gamma_multiply(0.25)
@@ -217,7 +229,8 @@ impl StablePage {
             .corner_radius(8.0)
             .inner_margin(8.0)
             .show(ui, |ui| {
-                ui.set_width(300.0);
+                // The frame adds its margins (8 each side) and outline (2 each side).
+                ui.set_width(width - 20.0);
                 ui.set_min_height(58.0);
                 ui.horizontal(|ui| {
                     portrait(textures, ui, &umas.picture(uma.trainee), PORTRAIT);
