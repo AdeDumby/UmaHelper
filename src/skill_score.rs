@@ -108,7 +108,13 @@ fn care(table: [f32; 4], style: Option<usize>) -> f32 {
 }
 
 /// What one effect is worth to the runner it lands on, in metres.
-fn effect_metres(kind: u32, value: f32, duration: f32, meters: u32, style: Option<usize>) -> f32 {
+pub(crate) fn effect_metres(
+    kind: u32,
+    value: f32,
+    duration: f32,
+    meters: u32,
+    style: Option<usize>,
+) -> f32 {
     match kind {
         27 | 21 => value * duration,
         22 => value * duration * VELOCITY_KEPT,
@@ -131,6 +137,68 @@ fn effect_metres(kind: u32, value: f32, duration: f32, meters: u32, style: Optio
         // Chance of rushing, in per cent: less is better.
         29 => -value / 100.0 * RUSH_METRES,
         _ => 0.0,
+    }
+}
+
+/// What a skill does, for sorting and filtering by it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sort {
+    Speed,
+    Acceleration,
+    Recovery,
+    Debuff,
+    Start,
+    Vision,
+    Lane,
+}
+
+impl Sort {
+    pub const ALL: [Self; 7] = [
+        Self::Speed,
+        Self::Acceleration,
+        Self::Recovery,
+        Self::Debuff,
+        Self::Start,
+        Self::Vision,
+        Self::Lane,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Speed => "speed",
+            Self::Acceleration => "acceleration",
+            Self::Recovery => "recovery",
+            Self::Debuff => "debuff",
+            Self::Start => "start",
+            Self::Vision => "vision",
+            Self::Lane => "lane",
+        }
+    }
+
+    /// The kinds of effect that count, on the runner herself.
+    fn kinds(self) -> &'static [u32] {
+        match self {
+            Self::Speed => &[27, 22],
+            Self::Acceleration => &[31],
+            Self::Recovery => &[9],
+            Self::Debuff => &[],
+            Self::Start => &[10, 14],
+            Self::Vision => &[8],
+            Self::Lane => &[28],
+        }
+    }
+
+    /// True if one of the skill's effects is of this kind and helps. A debuff
+    /// is any effect on other runners that hinders them.
+    pub fn matches(self, stats: &Stats) -> bool {
+        stats.ways.iter().flat_map(|w| &w.effects).any(|e| {
+            let metres = effect_metres(e.kind, e.value, 5.0, 2000, None);
+            if matches!(e.target, 1 | 22) {
+                self.kinds().contains(&e.kind) && metres > 0.0
+            } else {
+                self == Self::Debuff && metres < 0.0
+            }
+        })
     }
 }
 
@@ -241,6 +309,24 @@ mod tests {
     use super::*;
     use crate::skills::Effect;
 
+    #[test]
+    fn skills_are_told_apart_by_what_they_do() {
+        let mine = |kind, value| skill("", 5.0, vec![effect(kind, value)]);
+        assert!(Sort::Acceleration.matches(&mine(31, 0.2)));
+        assert!(!Sort::Acceleration.matches(&mine(27, 0.35)));
+        assert!(Sort::Speed.matches(&mine(27, 0.35)));
+        assert!(!Sort::Speed.matches(&mine(27, -0.1)));
+        assert!(Sort::Start.matches(&mine(10, 0.4)));
+        assert!(Sort::Vision.matches(&mine(8, 10.0)));
+        let mut slows = mine(27, -0.2);
+        slows.ways[0].effects[0].target = 9;
+        assert!(Sort::Debuff.matches(&slows));
+        assert!(!Sort::Speed.matches(&slows));
+        // Helping a rival isn't a debuff.
+        slows.ways[0].effects[0].value = 0.2;
+        assert!(!Sort::Debuff.matches(&slows));
+    }
+
     fn skill(condition: &str, base: f32, effects: Vec<Effect>) -> Stats {
         Stats {
             ways: vec![Way {
@@ -330,6 +416,14 @@ mod real {
         };
         let db = rusqlite::Connection::open(path).unwrap();
         let skills = crate::skills::read(&db).unwrap();
+        for sort in Sort::ALL {
+            let n = skills
+                .values()
+                .filter(|s| s.stats.as_ref().is_some_and(|t| sort.matches(t)))
+                .count();
+            println!("{:12} {n}", sort.label());
+            assert!(n > 0, "{}", sort.label());
+        }
         let mut list: Vec<(f32, u8, &str)> = skills
             .values()
             .filter_map(|s| {

@@ -18,7 +18,8 @@ use crate::{
     },
     race,
     scroll::LeftScroll,
-    skill_score, skills,
+    skill_score::{self, Sort},
+    skills,
     textures::{Texture, Textures, game_font},
     trainees::{GROUPS, Trainees, grade},
 };
@@ -29,6 +30,8 @@ enum Order {
     Tailored,
     Skills,
     Value,
+    /// Most skills of this kind that work.
+    Kind(Sort),
     Friendship,
     Training,
     Race,
@@ -36,10 +39,17 @@ enum Order {
 }
 
 impl Order {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 14] = [
         Self::Tailored,
         Self::Skills,
         Self::Value,
+        Self::Kind(Sort::Speed),
+        Self::Kind(Sort::Acceleration),
+        Self::Kind(Sort::Recovery),
+        Self::Kind(Sort::Debuff),
+        Self::Kind(Sort::Start),
+        Self::Kind(Sort::Vision),
+        Self::Kind(Sort::Lane),
         Self::Friendship,
         Self::Training,
         Self::Race,
@@ -48,6 +58,13 @@ impl Order {
 
     fn label(self) -> &'static str {
         match self {
+            Self::Kind(Sort::Speed) => "Most speed skills that work",
+            Self::Kind(Sort::Acceleration) => "Most acceleration skills that work",
+            Self::Kind(Sort::Recovery) => "Most recovery skills that work",
+            Self::Kind(Sort::Debuff) => "Most debuff skills that work",
+            Self::Kind(Sort::Start) => "Most start skills that work",
+            Self::Kind(Sort::Vision) => "Most vision skills that work",
+            Self::Kind(Sort::Lane) => "Most lane skills that work",
             Self::Tailored => "Skills made for this race",
             Self::Skills => "Skills that work",
             Self::Value => "Skill value (rough metres)",
@@ -74,6 +91,8 @@ struct Listed<'a> {
     tailored: usize,
     /// What its skills are worth here, in tenths of a metre.
     value: i32,
+    /// How many of its skills that work are of each `Sort::ALL` kind.
+    kinds: [i32; 7],
 }
 
 impl Listed<'_> {
@@ -88,6 +107,10 @@ impl Listed<'_> {
             Order::Tailored => (self.tailored as i32, count),
             Order::Skills => (count, self.tailored as i32),
             Order::Value => (self.value, count),
+            Order::Kind(sort) => (
+                self.kinds[Sort::ALL.iter().position(|&k| k == sort).unwrap_or(0)],
+                self.value,
+            ),
             _ => (boost(order.label()), self.tailored as i32),
         };
         (first, second, self.card.rarity)
@@ -338,9 +361,19 @@ impl DeckPage {
                     .iter()
                     .map(|&(id, _)| skill_score::value(&cards.skills, id, build))
                     .sum::<f32>();
+                let mut kinds = [0; 7];
+                for &(id, _) in &skills {
+                    let Some(stats) = cards.skills.get(&id).and_then(|s| s.stats.as_ref()) else {
+                        continue;
+                    };
+                    for (n, sort) in Sort::ALL.into_iter().enumerate() {
+                        kinds[n] += i32::from(sort.matches(stats));
+                    }
+                }
                 Listed {
                     card,
                     skills,
+                    kinds,
                     tailored,
                     value: (value * 10.0).round() as i32,
                 }
@@ -397,6 +430,10 @@ impl DeckPage {
                 format!("{} for this race", entry.tailored)
             }
             Order::Tailored | Order::Skills => format!("{} skills", entry.skills.len()),
+            Order::Kind(sort) => {
+                let n = Sort::ALL.iter().position(|&k| k == sort).unwrap_or(0);
+                format!("{} {}", entry.kinds[n], sort.label())
+            }
             order => {
                 let level = card_list::level(card, owned.as_ref());
                 card_list::boost(card, order.label(), level)
