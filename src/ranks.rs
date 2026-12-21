@@ -20,9 +20,9 @@ const STARTS: [u16; 18] = [
 ];
 
 pub fn stat_rank(value: u16) -> StatRank {
-    let picture = if value > 1200 {
-        // UG to US, each in ten steps.
-        let over = value - 1201;
+    let picture = if value >= 1200 {
+        // UG to US, each in ten steps, the first from 1200.
+        let over = (value - 1200).min(799);
         let group = usize::from(over / 100).min(7);
         18 + 10 * group as u8 + ((over % 100) / 10) as u8
     } else {
@@ -79,19 +79,22 @@ mod tests {
             (1100, "SS"),
             (1149, "SS"),
             (1150, "SS+"),
-            (1200, "SS+"),
-            (1201, "UG"),
-            (1211, "UG1"),
-            (1300, "UG9"),
-            (1301, "UF"),
+            (1199, "SS+"),
+            (1200, "UG"),
+            (1209, "UG"),
+            (1210, "UG1"),
+            (1250, "UG5"),
+            (1290, "UG9"),
+            (1299, "UG9"),
+            (1300, "UF"),
             (2000, "US9"),
         ] {
             assert_eq!(stat_rank(value).label, label, "{value}");
         }
         assert_eq!(stat_rank(0).picture, 0);
         assert_eq!(stat_rank(712).picture, 11);
-        assert_eq!(stat_rank(1200).picture, 17);
-        assert_eq!(stat_rank(1201).picture, 18);
+        assert_eq!(stat_rank(1199).picture, 17);
+        assert_eq!(stat_rank(1200).picture, 18);
         assert_eq!(stat_rank(2000).picture, 97);
     }
 }

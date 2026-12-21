@@ -110,7 +110,8 @@ impl StablePage {
             self.selected = None;
             self.waiting = false;
         }
-        if self.selected.is_some() && !self.picking {
+        let panel_shown = self.selected.is_some() && !self.picking;
+        if panel_shown {
             egui::Panel::right("stable_detail")
                 .exact_size(430.0)
                 .show(ui, |ui| {
@@ -129,6 +130,11 @@ impl StablePage {
         }
         if self.stable != before {
             self.save();
+        }
+        // The side panel is laid out before the list, so a frame in which it
+        // appeared or went away is drawn at the wrong width: draw it again.
+        if panel_shown != (self.selected.is_some() && !self.picking) {
+            ui.ctx().request_repaint();
         }
     }
 
