@@ -13,6 +13,7 @@ use crate::{
     scroll::LeftScroll,
     skills,
     textures::{Texture, Textures, game_font},
+    upgrades::{self, Upgrades},
 };
 
 /// A row takes as many cards as fit at this width (at the normal zoom), then
@@ -62,8 +63,9 @@ impl CardsPage {
         textures: &mut Textures,
         zoom: f32,
         events_state: &str,
+        upgrades: &Upgrades,
     ) {
-        self.details(ui, cards, events_state);
+        self.details(ui, cards, events_state, upgrades);
         ui.heading(format!("{} cards owned", cards.owned.len()));
         if !self.status.is_empty() {
             ui.label(&self.status);
@@ -244,7 +246,13 @@ impl CardsPage {
     }
 
     /// The right column: picture, level and limit break, then boosts.
-    fn details(&mut self, ui: &mut egui::Ui, cards: &mut Cards, events_state: &str) {
+    fn details(
+        &mut self,
+        ui: &mut egui::Ui,
+        cards: &mut Cards,
+        events_state: &str,
+        upgrades: &Upgrades,
+    ) {
         let width = (ui.available_width() * 0.32).clamp(260.0, 380.0);
         egui::Panel::right("card_details")
             .exact_size(width)
@@ -259,6 +267,7 @@ impl CardsPage {
                 self.large_picture(ui, cards, &card);
                 ui.separator();
                 let level = self.level_controls(ui, cards, &card);
+                self.card_needs(ui, cards, &card, upgrades);
                 ui.separator();
                 ui.horizontal(|ui| {
                     for tab in [Tab::Boosts, Tab::Skills, Tab::Events] {
@@ -288,6 +297,30 @@ impl CardsPage {
             ui.strong(format!("{} {}", card.rarity_label(), card.character));
             ui.label(&card.title);
         });
+    }
+
+    /// What it takes to level an owned card, until it is at its top.
+    fn card_needs(&mut self, ui: &mut egui::Ui, cards: &Cards, card: &Card, upgrades: &Upgrades) {
+        let Some(owned) = cards.owned.get(&card.id) else {
+            return;
+        };
+        let top = card.level_cap(4);
+        if owned.level >= top {
+            return;
+        }
+        let (here, max) = upgrades.card_needs(card.rarity, owned.level, owned.limit_break);
+        let dir = cards.art_dir();
+        if owned.level < card.level_cap(owned.limit_break) && !here.is_empty() {
+            ui.strong(format!(
+                "To reach level {}",
+                card.level_cap(owned.limit_break)
+            ));
+            upgrades::show(ui, &mut self.art, &dir, upgrades, &here);
+        }
+        if !max.is_empty() {
+            ui.strong(format!("To reach level {top} (all limit breaks)"));
+            upgrades::show(ui, &mut self.art, &dir, upgrades, &max);
+        }
     }
 
     /// Returns the level the boosts should be shown at.

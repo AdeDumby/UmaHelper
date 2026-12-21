@@ -16,6 +16,8 @@ pub enum Icon {
     Grade(u8),
     /// A stat's rank, 0 (G) to 97 (US9), as `ranks::StatRank` numbers them.
     Rank(u8),
+    /// A potential or level-up material, by the game's item id.
+    Item(u32),
 }
 
 impl Icon {
@@ -27,12 +29,14 @@ impl Icon {
             .chain(Kind::ALL.map(Self::Type))
             .chain(grades)
             .chain((0..=97).map(Self::Rank))
+            .chain(ITEM_ICONS.iter().map(|i| Self::Item(i.0)))
     }
 
     /// Where the wiki keeps the file.
     fn path(self) -> &'static str {
         match self {
             Self::Rank(_) => "",
+            Self::Item(id) => ITEM_ICONS.iter().find(|i| i.0 == id).map_or("", |i| i.1),
             Self::Rarity(3) => "7/7a/Support_Rarity_SSR_Badge.png",
             Self::Rarity(2) => "8/87/Support_Rarity_SR_Badge.png",
             Self::Rarity(_) => "a/a2/Support_Rarity_R_Badge.png",
@@ -54,6 +58,11 @@ impl Icon {
         }
     }
 
+    /// Whether the wiki has the icon at all.
+    pub fn exists(self) -> bool {
+        !matches!(self, Self::Item(id) if !ITEM_ICONS.iter().any(|i| i.0 == id))
+    }
+
     pub fn url(self) -> String {
         match self {
             // The stat letters, with their "+", are only on GameTora.
@@ -71,6 +80,50 @@ impl Icon {
         }
     }
 }
+
+/// Item ids (the game's, plus 10001 monies and 10002 support points) and where
+/// the wiki keeps each icon. Three sashes have none on the wiki.
+const ITEM_ICONS: &[(u32, &str)] = &[
+    (1, "b/bd/ShortShoes_GameIcon.png"),
+    (4, "8/8e/MileShoes.png"),
+    (7, "8/8a/MediumShoes_GameIcon.png"),
+    (10, "2/29/LongShoes_GameIcon.png"),
+    (13, "d/d1/DirtShoes_GameIcon.png"),
+    (44, "1/1f/DreamGlitter_icon.png"),
+    (69, "5/51/FebStakes_garland.png"),
+    (70, "2/2e/Takamatsunomiya_garland.png"),
+    (71, "3/3d/OsakaHai_garland.png"),
+    (72, "e/ec/OkaSho_garland.png"),
+    (73, "6/6e/SatsukiSho_garland.png"),
+    (74, "f/f1/TennoShoSpring_garland.png"),
+    (75, "b/b1/NHKMC_garland.png"),
+    (76, "5/52/VictoriaMile_garland.png"),
+    (77, "d/d3/Oaks_garland.png"),
+    (78, "b/b9/JapanDerby_garland.png"),
+    (79, "f/fa/YasudaKinen_garland.png"),
+    (80, "c/cc/TakarazukaKinen_garland.png"),
+    (81, "1/12/SprintersStakes_garland.png"),
+    (82, "f/f4/ShuukaSho_garland.png"),
+    (83, "6/6f/KikkaSho_garland.png"),
+    (84, "b/b4/TennoShoAutumn_garland.png"),
+    (85, "5/51/MileCS_garland.png"),
+    (86, "0/02/QECup_garland.png"),
+    (87, "f/f8/JapanCup_garland.png"),
+    (88, "f/f0/ChampionsCup_garland.png"),
+    (90, "f/f1/AsahiHaiFS_garland.png"),
+    (92, "9/97/HopefulStakes_garland.png"),
+    (101, "6/69/JapanDirtDerby_garland.png"),
+    (102, "e/ef/JBCSprint_garland.png"),
+    (103, "8/83/JBCClassic_garland.png"),
+    (104, "8/85/LadiesClassic_garland.png"),
+    (105, "e/ed/TeioSho_garland.png"),
+    (106, "5/5d/TokyoDaishoten_garland.png"),
+    (175, "f/fd/KawasakiKinen_garland.png"),
+    (176, "2/20/ZenNippon_GameIcon.png"),
+    (177, "1/1c/KashiwaKinen_garland.png"),
+    (10001, "4/42/Money_GameIcon.png"),
+    (10002, "1/1b/SupportPoints_GameIcon.png"),
+];
 
 #[derive(Default)]
 pub struct Art {
@@ -109,7 +162,7 @@ mod tests {
     #[test]
     fn every_icon_has_its_own_file() {
         let names: std::collections::HashSet<String> = Icon::all().map(Icon::file_name).collect();
-        assert_eq!(names.len(), 18 + 98);
+        assert_eq!(names.len(), 18 + 98 + ITEM_ICONS.len());
         assert!(
             names
                 .iter()

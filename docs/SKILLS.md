@@ -129,3 +129,7 @@ other than 1, and the exact conversion between endurance and speed.
 - Every other gain in metres (see above) becomes Speed at 40 Speed per metre, from the community rule of thumb that 100 Speed is about 0.1 s, about 2.5 m, over a race.
 
 The Race page compares EAS with the recommended stats, which therefore no longer need the gold-skill adjustment.
+
+## Level-up costs
+
+`src/upgrades.rs` keeps what the database says it takes to raise potential (`card_talent_upgrade`: shoes, each Uma's own sashes, Dream Glimmer) and support card levels (`support_card_level`, in support points; monies are twice that, which matches Game8's table). The monies for potential (20,000 / 100,000 / 150,000 / 200,000) aren't in the database and come from Game8. Icons come from the wiki's "Game Item Icons" category; three sashes (Hanshin J.F., Arima Kinen, M.C. Nambu Hai) have none there, so they show as text.

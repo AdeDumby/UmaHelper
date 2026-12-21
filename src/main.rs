@@ -39,6 +39,7 @@ mod timer;
 mod trainees;
 mod uma_reader;
 mod umas_page;
+mod upgrades;
 
 use anyhow::Context;
 

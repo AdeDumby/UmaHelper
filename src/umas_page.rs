@@ -17,6 +17,7 @@ use crate::{
     skills::{self as skill_list, Skills},
     textures::{Texture, Textures, game_font},
     trainees::{Aptitudes, Evolution, GROUPS, Trainee, Trainees, Uma, grade},
+    upgrades::{self, Upgrades},
 };
 
 const TILE: f32 = 112.0;
@@ -50,8 +51,9 @@ impl UmasPage {
         skills: &Skills,
         art_dir: &Path,
         textures: &mut Textures,
+        upgrades: &Upgrades,
     ) {
-        self.details(ui, umas, skills, art_dir);
+        self.details(ui, umas, skills, art_dir, upgrades);
         let owned = umas.mine.values().filter(|u| u.owned).count();
         ui.heading(format!("Uma Bank: {owned} Umas owned"));
         if !self.status.is_empty() {
@@ -185,7 +187,14 @@ impl UmasPage {
     }
 
     /// The right column, where what was read can be corrected by hand.
-    fn details(&mut self, ui: &mut egui::Ui, umas: &mut Trainees, skills: &Skills, art_dir: &Path) {
+    fn details(
+        &mut self,
+        ui: &mut egui::Ui,
+        umas: &mut Trainees,
+        skills: &Skills,
+        art_dir: &Path,
+        upgrades: &Upgrades,
+    ) {
         // Wide enough for four aptitudes side by side.
         egui::Panel::right("uma_details")
             .exact_size(380.0)
@@ -249,6 +258,17 @@ impl UmasPage {
                     }
                 }
                 ui.separator();
+                if uma.owned
+                    && let Some(level) = uma.potential.filter(|&p| p < 5)
+                    && let Some((next, all)) = upgrades.potential_needs(trainee.id, level)
+                {
+                    ui.strong(format!("To reach potential {}", level + 1));
+                    upgrades::show(ui, &mut self.art, art_dir, upgrades, &next);
+                    ui.add_space(4.0);
+                    ui.strong("To reach potential 5");
+                    upgrades::show(ui, &mut self.art, art_dir, upgrades, &all);
+                    ui.separator();
+                }
                 uma_skills(ui, skills, &trainee, uma);
             });
     }

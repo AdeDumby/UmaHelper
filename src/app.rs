@@ -26,6 +26,7 @@ use crate::{
     timer::{self, Timer},
     trainees::{self, Trainees, Uma},
     umas_page::UmasPage,
+    upgrades::Upgrades,
 };
 
 /// Fewer tiles than this and the screenshot isn't taken for an Uma list.
@@ -35,6 +36,7 @@ struct Data {
     store: Store,
     umas: Trainees,
     cards: Cards,
+    upgrades: Upgrades,
 }
 
 /// One tile under review.
@@ -167,7 +169,16 @@ impl App {
         let data = Store::open(dir).and_then(|store| {
             let umas = Trainees::open(dir)?;
             let cards = Cards::open(dir)?;
-            Ok(Data { store, umas, cards })
+            let database = Some(dir.join("master.mdb"))
+                .filter(|p| p.exists())
+                .or_else(cards::default_database);
+            let upgrades = Upgrades::open(dir, database.as_deref());
+            Ok(Data {
+                store,
+                umas,
+                cards,
+                upgrades,
+            })
         });
         let needs_import = data.as_ref().is_ok_and(|d| needs_import(d, dir));
         let stale = data.as_ref().is_ok_and(outdated);
@@ -215,6 +226,7 @@ impl App {
                 if let Some(path) = database {
                     let _ = fs::copy(path, self.dir.join("master.mdb"));
                 }
+                data.upgrades = Upgrades::rebuild(&self.dir, path);
                 self.simulator_page = SimulatorPage::new(&self.dir);
                 self.import_error.clear();
                 self.needs_import = needs_import(data, &self.dir);
@@ -730,6 +742,7 @@ impl eframe::App for App {
                             &data.cards.skills,
                             &data.cards.art_dir(),
                             &mut self.textures,
+                            &data.upgrades,
                         );
                     }
                 }
@@ -741,6 +754,7 @@ impl eframe::App for App {
                             &mut self.textures,
                             zoom,
                             &self.downloads.events_state(),
+                            &data.upgrades,
                         );
                     }
                 }
