@@ -129,6 +129,8 @@ pub struct DeckPage {
     kinds: BTreeSet<Kind>,
     borrow: bool,
     order: Order,
+    /// Show only cards, and skills, that do this.
+    only: Option<Sort>,
     tab: Tab,
     status: String,
     textures: HashMap<u32, egui::TextureHandle>,
@@ -313,6 +315,19 @@ impl DeckPage {
                     }
                 });
         });
+        ui.horizontal(|ui| {
+            ui.label("Only with a skill that works for");
+            let text = self.only.map_or("anything", Sort::label);
+            egui::ComboBox::from_id_salt("deck_only")
+                .width(120.0)
+                .selected_text(text)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.only, None, "anything");
+                    for sort in Sort::ALL {
+                        ui.selectable_value(&mut self.only, Some(sort), sort.label());
+                    }
+                });
+        });
         ui.horizontal_wrapped(|ui| {
             let dir = cards.art_dir();
             for kind in Kind::ALL {
@@ -379,6 +394,10 @@ impl DeckPage {
                 }
             })
             .collect();
+        if let Some(only) = self.only {
+            let at = Sort::ALL.iter().position(|&k| k == only).unwrap_or(0);
+            listed.retain(|l| l.kinds[at] > 0);
+        }
         let order = self.order;
         listed
             .sort_by_cached_key(|l| std::cmp::Reverse(l.rank(order, cards.owned.get(&l.card.id))));
@@ -527,7 +546,7 @@ impl DeckPage {
                     .auto_shrink(false)
                     .show(ui, |ui| match self.tab {
                         Tab::Totals => self.totals(ui, cards),
-                        Tab::Skills => deck_skills(ui, cards, umas, &self.deck),
+                        Tab::Skills => deck_skills(ui, cards, umas, &self.deck, self.only),
                         Tab::Saved => self.saved(ui, cards),
                     });
             });
@@ -761,7 +780,7 @@ fn pill(ui: &egui::Ui, tile: Rect, above: f32, text: &str) {
 
 /// The deck's skills and the Uma's own, sorted by what they are worth in this
 /// race.
-fn deck_skills(ui: &mut egui::Ui, cards: &Cards, umas: &Trainees, deck: &Deck) {
+fn deck_skills(ui: &mut egui::Ui, cards: &Cards, umas: &Trainees, deck: &Deck, only: Option<Sort>) {
     // With how many cards offer each.
     let mut found: BTreeMap<u32, usize> = BTreeMap::new();
     for card in cards.all.iter().filter(|c| deck.cards.contains(&c.id)) {
@@ -788,6 +807,13 @@ fn deck_skills(ui: &mut egui::Ui, cards: &Cards, umas: &Trainees, deck: &Deck) {
     // Worth the most first, then those more cards offer.
     let worth = |id| (skill_score::value(&cards.skills, id, deck.build) * 10.0) as i32;
     list.sort_by_key(|&(id, count, _)| std::cmp::Reverse((worth(id), rarity(id), count)));
+    if let Some(only) = only {
+        let does = |id| {
+            let stats = cards.skills.get(&id).and_then(|s| s.stats.as_ref());
+            stats.is_some_and(|t| only.matches(t))
+        };
+        list.retain(|s| does(s.0));
+    }
     let useful = list.iter().filter(|s| s.2 != Suits::No).count();
     ui.label(format!("{useful} of {} can activate here.", list.len()));
     ui.add_space(4.0);
