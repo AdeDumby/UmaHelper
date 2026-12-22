@@ -271,6 +271,18 @@ pub fn rarity_color(ui: &egui::Ui, rarity: u8) -> Color32 {
 
 /// One skill by name, described on hover. A `dim` one isn't unlocked yet.
 pub fn show(ui: &mut egui::Ui, skills: &Skills, id: u32, tag: Option<&str>, dim: bool) {
+    show_worth(ui, skills, id, tag, dim, None);
+}
+
+/// As `show`, with what the skill is worth in metres after its name.
+pub fn show_worth(
+    ui: &mut egui::Ui,
+    skills: &Skills,
+    id: u32,
+    tag: Option<&str>,
+    dim: bool,
+    metres: Option<f32>,
+) {
     let rarity = skills.get(&id).map_or(1, |s| s.rarity);
     let mut color = rarity_color(ui, rarity);
     if dim {
@@ -283,6 +295,9 @@ pub fn show(ui: &mut egui::Ui, skills: &Skills, id: u32, tag: Option<&str>, dim:
         }
         if let Some(limits) = skills.get(&id).and_then(deck::limits) {
             ui.weak(limits);
+        }
+        if let Some(metres) = metres {
+            ui.weak(format!("{metres:+.1} m"));
         }
         if let Some(tag) = tag {
             ui.weak(tag);

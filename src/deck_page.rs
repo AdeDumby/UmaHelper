@@ -489,7 +489,8 @@ impl DeckPage {
                     ui.add_space(4.0);
                     ui.weak(heading);
                     for &(id, _) in list {
-                        skills::show(ui, &cards.skills, id, None, false);
+                        let metres = skill_score::value(&cards.skills, id, Build::default());
+                        skills::show_worth(ui, &cards.skills, id, None, false, Some(metres));
                     }
                 }
             }
@@ -843,7 +844,16 @@ fn deck_skills(ui: &mut egui::Ui, cards: &Cards, umas: &Trainees, deck: &Deck, o
                 1 => None,
                 n => Some(format!("{n} cards")),
             };
-            skills::show(ui, &cards.skills, id, tag.as_deref(), wanted == Suits::No);
+            let metres =
+                (wanted != Suits::No).then(|| skill_score::value(&cards.skills, id, deck.build));
+            skills::show_worth(
+                ui,
+                &cards.skills,
+                id,
+                tag.as_deref(),
+                wanted == Suits::No,
+                metres,
+            );
         }
         ui.add_space(8.0);
     }

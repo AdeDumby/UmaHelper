@@ -443,7 +443,19 @@ fn card_skills(ui: &mut egui::Ui, cards: &Cards, card: &Card) {
                     ui.strong(title);
                     ui.separator();
                     for &id in list {
-                        skills::show(ui, &cards.skills, id, None, false);
+                        let metres =
+                            cards
+                                .skills
+                                .get(&id)
+                                .and_then(|s| s.stats.as_ref())
+                                .map(|t| {
+                                    skill_score::worth(
+                                        t,
+                                        skill_score::meters(crate::deck::Build::default()),
+                                        None,
+                                    )
+                                });
+                        skills::show_worth(ui, &cards.skills, id, None, false, metres);
                     }
                 }
             }
