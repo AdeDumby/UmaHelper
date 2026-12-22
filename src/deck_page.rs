@@ -37,10 +37,12 @@ enum Order {
     Training,
     Race,
     Specialty,
+    HintLevels,
+    HintFrequency,
 }
 
 impl Order {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 16] = [
         Self::Tailored,
         Self::Skills,
         Self::Value,
@@ -55,6 +57,8 @@ impl Order {
         Self::Training,
         Self::Race,
         Self::Specialty,
+        Self::HintLevels,
+        Self::HintFrequency,
     ];
 
     fn label(self) -> &'static str {
@@ -73,6 +77,8 @@ impl Order {
             Self::Training => "Training Effectiveness",
             Self::Race => "Race Bonus",
             Self::Specialty => "Specialty Priority",
+            Self::HintLevels => "Hint Levels",
+            Self::HintFrequency => "Hint Frequency",
         }
     }
 }
