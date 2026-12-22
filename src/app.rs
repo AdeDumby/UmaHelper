@@ -735,6 +735,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.take_input(&ctx);
         if let Ok(data) = &self.data {
+            crate::skills::set_art_dir(data.cards.art_dir());
             self.downloads.refresh(|| wanted(data));
             self.downloads.fetch_unprompted(&ctx);
         }

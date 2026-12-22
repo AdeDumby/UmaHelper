@@ -142,9 +142,20 @@ impl Art {
         dir: PathBuf,
         icon: Icon,
     ) -> Option<egui::TextureHandle> {
-        if let Some(texture) = self.textures.get(&icon) {
-            return Some(texture.clone());
-        }
+        self.textures
+            .get(&icon)
+            .cloned()
+            .or_else(|| icon.load(ctx, &dir))
+            .inspect(|t| {
+                self.textures.insert(icon, t.clone());
+            })
+    }
+}
+
+impl Icon {
+    /// Reads the downloaded picture, if it is there.
+    pub fn load(self, ctx: &egui::Context, dir: &std::path::Path) -> Option<egui::TextureHandle> {
+        let icon = self;
         let image = image::open(dir.join(icon.file_name())).ok()?.into_rgba8();
         let size = [image.width() as usize, image.height() as usize];
         let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
@@ -153,9 +164,7 @@ impl Art {
             mipmap_mode: Some(egui::TextureFilter::Linear),
             ..egui::TextureOptions::LINEAR
         };
-        let texture = ctx.load_texture(icon.file_name(), pixels, options);
-        self.textures.insert(icon, texture.clone());
-        Some(texture)
+        Some(ctx.load_texture(icon.file_name(), pixels, options))
     }
 }
 

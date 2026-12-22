@@ -572,6 +572,7 @@ fn skills_here(ui: &mut egui::Ui, uma: &StableUma, skills: &Skills, build: Build
         }
         let text = egui::RichText::new(text);
         let text = if dim { text.weak() } else { text };
+        crate::skills::draw_icon(ui, skill);
         let label = ui.label(text);
         if let Some(skill) = skill {
             label.on_hover_text(skill.hover());

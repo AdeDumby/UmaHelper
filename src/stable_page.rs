@@ -364,7 +364,7 @@ impl StablePage {
                 egui::ScrollArea::vertical()
                     .id_salt("stable_col_3")
                     .show(third, |ui| {
-                        self.skill_editor(ui, &mut edited, skills, &kinds, art_dir);
+                        self.skill_editor(ui, &mut edited, skills, &kinds);
                     });
             });
         } else {
@@ -372,7 +372,7 @@ impl StablePage {
             ui.separator();
             self.spark_editor(ui, &mut edited, umas, skills);
             ui.separator();
-            self.skill_editor(ui, &mut edited, skills, &kinds, art_dir);
+            self.skill_editor(ui, &mut edited, skills, &kinds);
         }
         if let Some(slot) = self.stable.get_mut(id) {
             *slot = edited;
@@ -508,7 +508,6 @@ impl StablePage {
         uma: &mut StableUma,
         skills: &Skills,
         kinds: &SkillKinds,
-        art_dir: &Path,
     ) {
         ui.strong(format!("Skills ({})", uma.skills.len()));
         let mut removed = None;
@@ -526,13 +525,7 @@ impl StablePage {
             for id in ids {
                 ui.horizontal(|ui| {
                     let skill = skills.get(&id);
-                    let icon = skill
-                        .map(|s| s.icon)
-                        .filter(|&i| i != 0)
-                        .and_then(|i| self.art.get(ui.ctx(), art_dir.to_owned(), Icon::Skill(i)));
-                    if let Some(icon) = icon {
-                        ui.image((icon.id(), vec2(26.0, 26.0)));
-                    }
+                    skill_list::draw_icon(ui, skill);
                     let color = skill_list::rarity_color(ui, skill.map_or(1, |s| s.rarity));
                     let name = skill.map_or("?", |s| s.name.as_str());
                     let text = egui::RichText::new(name).color(color);

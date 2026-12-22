@@ -222,6 +222,44 @@ impl Skill {
 
 pub type Skills = BTreeMap<u32, Skill>;
 
+static ART_DIR: std::sync::RwLock<Option<std::path::PathBuf>> = std::sync::RwLock::new(None);
+
+thread_local! {
+    static ICONS: std::cell::RefCell<std::collections::HashMap<u32, egui::TextureHandle>> =
+        std::cell::RefCell::default();
+}
+
+/// Where the downloaded pictures are kept, so skills can draw their icons anywhere.
+pub fn set_art_dir(dir: std::path::PathBuf) {
+    if let Ok(mut slot) = ART_DIR.write()
+        && slot.as_ref() != Some(&dir)
+    {
+        *slot = Some(dir);
+    }
+}
+
+/// The skill's icon, or `None` until it has been downloaded.
+pub fn icon(ctx: &egui::Context, skill: &Skill) -> Option<egui::TextureHandle> {
+    if skill.icon == 0 {
+        return None;
+    }
+    if let Some(found) = ICONS.with(|i| i.borrow().get(&skill.icon).cloned()) {
+        return Some(found);
+    }
+    let dir = ART_DIR.read().ok()?.clone()?;
+    let texture = crate::art::Icon::Skill(skill.icon).load(ctx, &dir)?;
+    ICONS.with(|i| i.borrow_mut().insert(skill.icon, texture.clone()));
+    Some(texture)
+}
+
+/// The icon at the height of a line of text.
+pub fn draw_icon(ui: &mut egui::Ui, skill: Option<&Skill>) {
+    let size = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
+    if let Some(texture) = skill.and_then(|s| icon(ui.ctx(), s)) {
+        ui.image((texture.id(), egui::vec2(size, size)));
+    }
+}
+
 pub fn read(db: &Connection) -> Result<Skills> {
     // In `text_data`, category 47 names skills and 48 describes them.
     let mut query = db.prepare(
@@ -293,6 +331,7 @@ pub fn show_worth(
         color = color.gamma_multiply(0.5);
     }
     ui.horizontal_wrapped(|ui| {
+        draw_icon(ui, skills.get(&id));
         let label = ui.colored_label(color, name(skills, id));
         if let Some(skill) = skills.get(&id) {
             label.on_hover_text(skill.hover());
