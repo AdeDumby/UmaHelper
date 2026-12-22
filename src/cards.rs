@@ -475,8 +475,8 @@ mod tests {
              create table support_card_group (support_card_id, chara_id);
              insert into support_card_group values (30021, 9004), (30021, 1001);
              create table skill_data
-               (id, rarity, precondition_1, condition_1, precondition_2, condition_2);
-             insert into skill_data values (200512, 1, '', 'running_style==2', '', '');
+               (id, rarity, precondition_1, condition_1, precondition_2, condition_2, icon_id);
+             insert into skill_data values (200512, 1, '', 'running_style==2', '', '', 10011);
              insert into text_data values (47, 200512, 'Steadfast'), (48, 200512, 'Faster.');
              insert into single_mode_hint_gain values (1, 30028, 1, 0, 200512), (2, 30028, 2, 1, 4);
              insert into single_mode_story_data values (801001001, 0, 1001, 2, 0, 0),
