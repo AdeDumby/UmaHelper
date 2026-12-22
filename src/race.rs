@@ -110,13 +110,18 @@ pub fn reload(dir: &Path) {
     let Some(database) = database else { return };
     let layouts = Layouts::open(&dir.join(crate::layouts::FILE));
     if let Ok(db) = Connection::open(database) {
-        let _ = install(&db, &layouts);
+        let _ = install(&db, &layouts, &crate::upcoming::load(dir));
     }
 }
 
 /// Reads every Champions Meeting and G1, G2 and G3 race in the game.
-pub fn install(db: &Connection, layouts: &Layouts) -> Result<usize> {
+pub fn install(
+    db: &Connection,
+    layouts: &Layouts,
+    announced: &[crate::upcoming::Meeting],
+) -> Result<usize> {
     let mut races = read(db, layouts)?;
+    races.extend(announced_races(db, layouts, announced, &races));
     // The hand-entered CM only stands in until the game's data has it.
     let hand = hand_made();
     if !races
@@ -127,6 +132,9 @@ pub fn install(db: &Connection, layouts: &Layouts) -> Result<usize> {
     }
     // Champions Meetings first, the newest on top; future ones appear by themselves.
     let number = |r: &Race| {
+        if r.name.starts_with("Upcoming ") {
+            return Some(u32::MAX);
+        }
         let n = r.name.strip_prefix("CM").and_then(|n| n.split(' ').next());
         n.and_then(|n| n.parse::<u32>().ok())
     };
@@ -136,6 +144,84 @@ pub fn install(db: &Connection, layouts: &Layouts) -> Result<usize> {
         *catalog = races.into_iter().map(Arc::new).collect();
     }
     Ok(count)
+}
+
+/// The announced meetings the game's data doesn't have yet, on the courses
+/// they are run on. Those it can't place on a course are left out.
+fn announced_races(
+    db: &Connection,
+    layouts: &Layouts,
+    announced: &[crate::upcoming::Meeting],
+    known: &[Race],
+) -> Vec<Race> {
+    let mut out: Vec<Race> = Vec::new();
+    for (n, m) in announced.iter().enumerate() {
+        let found = db.query_row(
+            "select c.id, c.race_track_id, c.inout from race_course_set c
+             join text_data t on t.category = 34 and t.\"index\" = c.race_track_id
+             where t.text like ?1 and c.distance = ?2 and c.ground = ?3 and c.turn = ?4
+               and (?5 = 0 or c.inout = ?5 or c.inout = 1)
+             order by (c.inout = ?5) desc",
+            rusqlite::params![
+                format!("{} %", m.track),
+                m.meters,
+                if m.dirt { 2 } else { 1 },
+                m.turn,
+                m.inout
+            ],
+            |r| Ok((r.get::<_, u32>(0)?, r.get::<_, u32>(1)?)),
+        );
+        let Ok((course, track_id)) = found else {
+            continue;
+        };
+        let same = |r: &Race| {
+            r.group == "CM"
+                && r.course == course
+                && r.conditions() == (Some(m.season), Some(m.weather), Some(m.ground))
+        };
+        if known.iter().chain(out.iter()).any(same) {
+            continue;
+        }
+        let shape = layouts.get(course);
+        let turn = if m.turn == 1 {
+            "right-handed"
+        } else {
+            "left-handed"
+        };
+        let details = format!(
+            "{} {} {}m, {turn} (announced)",
+            m.track,
+            if m.dirt { "dirt" } else { "turf" },
+            m.meters
+        );
+        out.push(Race {
+            id: 900_000 + n as u32,
+            name: format!("Upcoming {}", m.cup),
+            details,
+            group: "CM",
+            track: usize::from(m.dirt),
+            distance: match m.meters {
+                0..=1400 => 0,
+                1401..=1800 => 1,
+                1801..=2400 => 2,
+                _ => 3,
+            },
+            meters: m.meters,
+            course,
+            track_id,
+            rotation: m.turn,
+            grade: 100,
+            season: Some(m.season),
+            weather: Some(m.weather),
+            ground_condition: Some(m.ground),
+            corners: shape.map(|l| l.corners.clone()).unwrap_or_default(),
+            uphill: shape.map(|l| l.uphill.clone()).unwrap_or_default(),
+            downhill: shape.map(|l| l.downhill.clone()).unwrap_or_default(),
+            known_shape: shape.is_some(),
+            memo: Mutex::default(),
+        });
+    }
+    out
 }
 
 struct Row {
@@ -515,6 +601,35 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "needs the game's database"]
+    fn announced_meetings_find_their_course() {
+        use crate::upcoming::Meeting;
+        let db = rusqlite::Connection::open(std::env::var("UMAHELPER_MDB").unwrap()).unwrap();
+        let meeting = |track: &str, meters, inout| Meeting {
+            cup: "Test Cup".into(),
+            track: track.into(),
+            dirt: false,
+            meters,
+            turn: 1,
+            inout,
+            season: 4,
+            weather: 1,
+            ground: 1,
+        };
+        let found = announced_races(
+            &db,
+            &Layouts::default(),
+            &[meeting("Nakayama", 2500, 2), meeting("Atlantis", 2000, 0)],
+            &[],
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].course, found[0].name.as_str()),
+            (10506, "Upcoming Test Cup")
+        );
+    }
+
     /// How long all the races take, for one running style.
     #[test]
     #[ignore = "needs the game's database"]
@@ -523,7 +638,7 @@ mod tests {
         let path = std::env::var("UMAHELPER_MDB").unwrap();
         let db = rusqlite::Connection::open(path).unwrap();
         let skills = crate::skills::read(&db).unwrap();
-        let count = install(&db, &Layouts::default()).unwrap();
+        let count = install(&db, &Layouts::default(), &[]).unwrap();
         let started = std::time::Instant::now();
         let mut works = 0;
         for race in all() {

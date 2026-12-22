@@ -58,6 +58,8 @@ pub struct SimulatorPage {
     /// The race chosen from the list, if one was.
     race: Option<u32>,
     races: RacesPage,
+    looking: Option<mpsc::Receiver<bool>>,
+    looked: bool,
     /// The download of the course data, while it runs.
     fetching: Option<mpsc::Receiver<Result<(), String>>>,
     /// Why the last download failed.
@@ -89,6 +91,8 @@ impl Default for SimulatorPage {
             layouts: Layouts::default(),
             race: None,
             races: RacesPage::default(),
+            looking: None,
+            looked: false,
             fetching: None,
             fetch_error: String::new(),
             fetched: false,
@@ -143,7 +147,30 @@ impl SimulatorPage {
         self.race = Some(race.id);
     }
 
+    /// Looks up announced Champions Meetings once a run, quietly.
+    fn announced(&mut self, ctx: &egui::Context, dir: &Path) {
+        if let Some(receive) = &self.looking
+            && let Ok(result) = receive.try_recv()
+        {
+            self.looking = None;
+            if result {
+                crate::race::reload(dir);
+            }
+        }
+        if self.looking.is_none() && !self.looked {
+            self.looked = true;
+            let (send, receive) = mpsc::channel();
+            self.looking = Some(receive);
+            let (ctx, dir) = (ctx.clone(), dir.to_path_buf());
+            std::thread::spawn(move || {
+                let _ = send.send(crate::upcoming::fetch(&dir).is_ok());
+                ctx.request_repaint();
+            });
+        }
+    }
+
     fn course_data(&mut self, ctx: &egui::Context, dir: &Path) {
+        self.announced(ctx, dir);
         let file = dir.join(LAYOUT_FILE);
         if let Some(receive) = &self.fetching
             && let Ok(result) = receive.try_recv()

@@ -41,6 +41,7 @@ mod timer;
 mod trainees;
 mod uma_reader;
 mod umas_page;
+mod upcoming;
 mod upgrades;
 
 use anyhow::Context;

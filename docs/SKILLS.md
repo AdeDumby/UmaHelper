@@ -147,3 +147,9 @@ them (M then E goes to the Mejiros), Enter picks it.
 
 The Cards page can be limited to cards with at least one speed, acceleration,
 recovery, debuff, start, vision or lane skill, and sorted by how many they have.
+
+Announced Champions Meetings that the game's data doesn't have yet are looked up
+online (Game8's Champions Meeting guide) once each time the Race page is opened, kept
+in `upcoming_cms.json`, and listed as "Upcoming … Cup" at the top. They disappear
+when the game's data has the same course and conditions. If the page can't be reached
+or changes shape, the last list kept is used.
