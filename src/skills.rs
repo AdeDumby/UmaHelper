@@ -31,6 +31,9 @@ pub struct Skill {
     /// lists imported before they were kept.
     #[serde(default)]
     pub stats: Option<Stats>,
+    /// The picture the game draws with it; 0 in lists imported before it was kept.
+    #[serde(default)]
+    pub icon: u32,
 }
 
 /// What a skill does, as the game's database has it.
@@ -223,7 +226,7 @@ pub fn read(db: &Connection) -> Result<Skills> {
     // In `text_data`, category 47 names skills and 48 describes them.
     let mut query = db.prepare(
         "select d.id, d.rarity, n.text, coalesce(t.text, ''),
-                d.precondition_1, d.condition_1, d.precondition_2, d.condition_2
+                d.precondition_1, d.condition_1, d.precondition_2, d.condition_2, d.icon_id
          from skill_data d
          join text_data n on n.category = 47 and n.\"index\" = d.id
          left join text_data t on t.category = 48 and t.\"index\" = d.id",
@@ -242,6 +245,7 @@ pub fn read(db: &Connection) -> Result<Skills> {
             name: r.get(2)?,
             description: r.get(3)?,
             stats: None,
+            icon: r.get(8)?,
         };
         Ok((r.get(0)?, skill))
     })?;

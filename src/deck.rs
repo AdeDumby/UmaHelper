@@ -446,6 +446,7 @@ mod tests {
             rarely: Some(rarely),
             when: Some(ways),
             stats: None,
+            icon: 0,
         };
         Skills::from([(1, skill)])
     }

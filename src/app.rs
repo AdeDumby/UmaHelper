@@ -124,6 +124,18 @@ fn wanted(data: &Data) -> Vec<Wanted> {
     let cards = &data.cards;
     let umas = &data.umas;
     let icons = Icon::all().map(|i| (i.url(), cards.art_dir().join(i.file_name())));
+    let skill_icons: std::collections::BTreeSet<u32> = cards
+        .skills
+        .values()
+        .map(|s| s.icon)
+        .filter(|&i| i != 0)
+        .collect();
+    let skill_icons = skill_icons.into_iter().map(|i| {
+        (
+            Icon::Skill(i).url(),
+            cards.art_dir().join(Icon::Skill(i).file_name()),
+        )
+    });
     let portraits = umas
         .released()
         .map(|t| (trainees::picture_url(t.id), umas.picture(t.id)));
@@ -134,7 +146,11 @@ fn wanted(data: &Data) -> Vec<Wanted> {
     if cards.all.is_empty() && umas.all.is_empty() {
         return Vec::new();
     }
-    icons.chain(portraits).chain(pictures).collect()
+    icons
+        .chain(skill_icons)
+        .chain(portraits)
+        .chain(pictures)
+        .collect()
 }
 
 /// True before the first import, and again once the game has newer data.
@@ -156,7 +172,7 @@ fn outdated(data: &Data) -> bool {
             || cards
                 .skills
                 .values()
-                .any(|s| s.when.is_none() || s.stats.is_none())
+                .any(|s| s.when.is_none() || s.stats.is_none() || s.icon == 0)
             || cards.all.iter().any(|c| c.characters.is_empty())
             || data
                 .umas

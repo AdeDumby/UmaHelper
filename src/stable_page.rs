@@ -30,8 +30,20 @@ const BROWN: Color32 = Color32::from_rgb(121, 64, 22);
 const CARD_WIDTH: f32 = 318.0;
 const PORTRAIT: egui::Vec2 = vec2(48.0, 53.0);
 
+/// What the chosen Uma's details are shown in.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Details {
+    Hidden,
+    /// A column on the right of the list.
+    #[default]
+    Side,
+    /// Three columns over the whole page.
+    Full,
+}
+
 #[derive(Default)]
 pub struct StablePage {
+    details_in: Details,
     file: PathBuf,
     shots_dir: PathBuf,
     stable: Stable,
@@ -113,21 +125,37 @@ impl StablePage {
             self.selected = None;
             self.waiting = false;
         }
-        let panel_shown = self.selected.is_some() && !self.picking;
+        let chosen = self.selected.is_some() && !self.picking;
+        let panel_shown = chosen && self.details_in == Details::Side;
         if panel_shown {
             egui::Panel::right("stable_detail")
                 .exact_size(430.0)
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
-                        .show(ui, |ui| self.details(ui, umas, skills, art_dir));
+                        .show(ui, |ui| self.details(ui, umas, skills, art_dir, false));
                 });
         }
-        ui.heading("Stable");
+        ui.horizontal(|ui| {
+            ui.heading("Stable");
+            if chosen {
+                ui.separator();
+                ui.label("Details");
+                for (mode, label) in [
+                    (Details::Hidden, "Hide"),
+                    (Details::Side, "Side"),
+                    (Details::Full, "Full screen"),
+                ] {
+                    ui.selectable_value(&mut self.details_in, mode, label);
+                }
+            }
+        });
         if !self.status.is_empty() {
             ui.colored_label(ui.visuals().warn_fg_color, &self.status);
         }
         if self.picking {
             self.picker(ui, umas);
+        } else if chosen && self.details_in == Details::Full {
+            self.details(ui, umas, skills, art_dir, true);
         } else {
             self.list(ui, umas);
         }
@@ -136,7 +164,9 @@ impl StablePage {
         }
         // The side panel is laid out before the list, so a frame in which it
         // appeared or went away is drawn at the wrong width: draw it again.
-        if panel_shown != (self.selected.is_some() && !self.picking) {
+        if panel_shown
+            != (self.selected.is_some() && !self.picking && self.details_in == Details::Side)
+        {
             ui.ctx().request_repaint();
         }
     }
@@ -297,23 +327,83 @@ impl StablePage {
         }
     }
 
-    fn details(&mut self, ui: &mut egui::Ui, umas: &Trainees, skills: &Skills, art_dir: &Path) {
+    fn details(
+        &mut self,
+        ui: &mut egui::Ui,
+        umas: &Trainees,
+        skills: &Skills,
+        art_dir: &Path,
+        full: bool,
+    ) {
         let Some(id) = self.selected else { return };
         let Some(uma) = self.stable.umas.iter().find(|u| u.id == id).cloned() else {
             return;
         };
         let mut edited = uma.clone();
-        let name = umas.get(uma.trainee).map_or_else(
+        // Hers differ from the outfit's, so until a screenshot says otherwise
+        // she starts with the outfit's, which can be set by hand.
+        if edited.aptitudes.is_none() {
+            edited.aptitudes = umas.get(edited.trainee).and_then(|t| t.aptitudes);
+        }
+        let kinds = SkillKinds::of(umas, skills);
+        if full {
+            ui.columns(3, |columns| {
+                let [first, second, third] = columns else {
+                    return;
+                };
+                egui::ScrollArea::vertical()
+                    .id_salt("stable_col_1")
+                    .show(first, |ui| {
+                        self.part_uma(ui, &mut edited, umas, art_dir, id)
+                    });
+                egui::ScrollArea::vertical()
+                    .id_salt("stable_col_2")
+                    .show(second, |ui| {
+                        self.spark_editor(ui, &mut edited, umas, skills)
+                    });
+                egui::ScrollArea::vertical()
+                    .id_salt("stable_col_3")
+                    .show(third, |ui| {
+                        self.skill_editor(ui, &mut edited, skills, &kinds, art_dir);
+                    });
+            });
+        } else {
+            self.part_uma(ui, &mut edited, umas, art_dir, id);
+            ui.separator();
+            self.spark_editor(ui, &mut edited, umas, skills);
+            ui.separator();
+            self.skill_editor(ui, &mut edited, skills, &kinds, art_dir);
+        }
+        if let Some(slot) = self.stable.get_mut(id) {
+            *slot = edited;
+        }
+    }
+
+    /// The Uma herself: picture, tags, stats, aptitudes and her note.
+    fn part_uma(
+        &mut self,
+        ui: &mut egui::Ui,
+        edited: &mut StableUma,
+        umas: &Trainees,
+        art_dir: &Path,
+        id: u64,
+    ) {
+        let name = umas.get(edited.trainee).map_or_else(
             || "Unknown".to_owned(),
             |t| format!("{} {}", t.name, t.title),
         );
         ui.horizontal(|ui| {
-            portrait(&mut self.textures, ui, &umas.picture(uma.trainee), PORTRAIT);
+            portrait(
+                &mut self.textures,
+                ui,
+                &umas.picture(edited.trainee),
+                PORTRAIT,
+            );
             ui.heading(name);
         });
-        self.screenshots(ui, &mut edited);
+        self.screenshots(ui, edited);
         ui.separator();
-        self.tags(ui, &mut edited);
+        self.tags(ui, edited);
         ui.separator();
         let letters: [Option<egui::TextureHandle>; 8] = std::array::from_fn(|i| {
             self.art
@@ -324,11 +414,6 @@ impl StablePage {
         stats_box(ui, &mut edited.stats, |n| {
             art.get(&ctx, dir.clone(), Icon::Rank(n))
         });
-        // Hers differ from the outfit's, so until a screenshot says otherwise
-        // she starts with the outfit's, which can be set by hand.
-        if edited.aptitudes.is_none() {
-            edited.aptitudes = umas.get(edited.trainee).and_then(|t| t.aptitudes);
-        }
         if let Some(a) = &mut edited.aptitudes {
             ui.add_space(4.0);
             if let Some((group, i)) = aptitude_table(ui, a, &letters) {
@@ -342,10 +427,6 @@ impl StablePage {
             }
         }
         ui.separator();
-        self.spark_editor(ui, &mut edited, umas, skills);
-        ui.separator();
-        self.skill_editor(ui, &mut edited, skills, &SkillKinds::of(umas, skills));
-        ui.separator();
         ui.label("Note");
         ui.add(
             egui::TextEdit::multiline(&mut edited.note)
@@ -354,9 +435,6 @@ impl StablePage {
         );
         ui.separator();
         self.deletion(ui, id);
-        if let Some(slot) = self.stable.get_mut(id) {
-            *slot = edited;
-        }
     }
 
     fn screenshots(&mut self, ui: &mut egui::Ui, uma: &mut StableUma) {
@@ -430,6 +508,7 @@ impl StablePage {
         uma: &mut StableUma,
         skills: &Skills,
         kinds: &SkillKinds,
+        art_dir: &Path,
     ) {
         ui.strong(format!("Skills ({})", uma.skills.len()));
         let mut removed = None;
@@ -444,9 +523,16 @@ impl StablePage {
                 continue;
             }
             ui.small(kind.label());
-            ui.horizontal_wrapped(|ui| {
-                for id in ids {
+            for id in ids {
+                ui.horizontal(|ui| {
                     let skill = skills.get(&id);
+                    let icon = skill
+                        .map(|s| s.icon)
+                        .filter(|&i| i != 0)
+                        .and_then(|i| self.art.get(ui.ctx(), art_dir.to_owned(), Icon::Skill(i)));
+                    if let Some(icon) = icon {
+                        ui.image((icon.id(), vec2(26.0, 26.0)));
+                    }
                     let color = skill_list::rarity_color(ui, skill.map_or(1, |s| s.rarity));
                     let name = skill.map_or("?", |s| s.name.as_str());
                     let text = egui::RichText::new(name).color(color);
@@ -462,9 +548,8 @@ impl StablePage {
                     if ui.small_button("×").on_hover_text("Remove").clicked() {
                         removed = Some(id);
                     }
-                    ui.add_space(6.0);
-                }
-            });
+                });
+            }
         }
         if let Some(id) = removed {
             uma.skills.retain(|&s| s != id);

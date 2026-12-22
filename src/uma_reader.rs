@@ -592,6 +592,7 @@ mod tests {
             rarely: None,
             when: None,
             stats: None,
+            icon: 0,
         }
     }
 

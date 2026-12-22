@@ -115,7 +115,7 @@ impl Downloads {
         let art: Vec<Wanted> = self
             .missing
             .iter()
-            .filter(|(url, _)| url.contains("/w/images/"))
+            .filter(|(url, _)| url.contains("/w/images/") || url.contains("/skills/icon/"))
             .cloned()
             .collect();
         let events = self.events_file();

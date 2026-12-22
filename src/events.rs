@@ -172,6 +172,7 @@ mod tests {
             rarely: None,
             when: None,
             stats: None,
+            icon: 0,
             name: "In Body and Mind".into(),
             description: String::new(),
             rarity: 2,

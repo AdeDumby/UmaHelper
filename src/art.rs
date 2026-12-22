@@ -18,6 +18,8 @@ pub enum Icon {
     Rank(u8),
     /// A potential or level-up material, by the game's item id.
     Item(u32),
+    /// A skill's picture, by the game's `icon_id`.
+    Skill(u32),
 }
 
 impl Icon {
@@ -35,7 +37,7 @@ impl Icon {
     /// Where the wiki keeps the file.
     fn path(self) -> &'static str {
         match self {
-            Self::Rank(_) => "",
+            Self::Rank(_) | Self::Skill(_) => "",
             Self::Item(id) => ITEM_ICONS.iter().find(|i| i.0 == id).map_or("", |i| i.1),
             Self::Rarity(3) => "7/7a/Support_Rarity_SSR_Badge.png",
             Self::Rarity(2) => "8/87/Support_Rarity_SR_Badge.png",
@@ -69,6 +71,7 @@ impl Icon {
             Self::Rank(n) => {
                 format!("https://media.gametora.com/umamusume/ui/rank/simple/{n:02}.png")
             }
+            Self::Skill(id) => format!("https://media.gametora.com/umamusume/skills/icon/{id}.png"),
             _ => format!("https://umamusu.wiki/w/images/{}", self.path()),
         }
     }
@@ -76,6 +79,7 @@ impl Icon {
     pub fn file_name(self) -> String {
         match self {
             Self::Rank(n) => format!("stat_rank_{n:02}.png"),
+            Self::Skill(id) => format!("skill_icon_{id}.png"),
             _ => self.path()["0/00/".len()..].to_owned(),
         }
     }
