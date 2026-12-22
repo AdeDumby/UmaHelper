@@ -14,6 +14,9 @@ use crate::{
     deck::{self, Build, Suits},
     eas,
     layouts::{self, Layout, Layouts},
+    pick::Pick,
+    race,
+    races_page::RacesPage,
     skills::Skills,
     stable::{STATS, StableUma},
     targets, team,
@@ -32,7 +35,7 @@ const PHASES: [(&str, Color32); 4] = [
     ("Late-Race", Color32::from_rgb(240, 150, 40)),
     ("Last Spurt", Color32::from_rgb(235, 80, 100)),
 ];
-const LAYOUT_FILE: &str = "course_data.json";
+const LAYOUT_FILE: &str = layouts::FILE;
 const UP: Color32 = Color32::from_rgb(225, 70, 70);
 const DOWN: Color32 = Color32::from_rgb(70, 110, 220);
 
@@ -52,6 +55,9 @@ pub struct SimulatorPage {
     minimums: [u16; 5],
     minimums_file: PathBuf,
     layouts: Layouts,
+    /// The race chosen from the list, if one was.
+    race: Option<u32>,
+    races: RacesPage,
     /// The download of the course data, while it runs.
     fetching: Option<mpsc::Receiver<Result<(), String>>>,
     /// Why the last download failed.
@@ -81,6 +87,8 @@ impl Default for SimulatorPage {
             minimums: [0; 5],
             minimums_file: PathBuf::new(),
             layouts: Layouts::default(),
+            race: None,
+            races: RacesPage::default(),
             fetching: None,
             fetch_error: String::new(),
             fetched: false,
@@ -122,6 +130,19 @@ impl SimulatorPage {
     }
 
     /// Fetches the corners and slopes once, and takes them in when they come.
+    /// Takes the course and conditions of a race from the list.
+    fn pick_race(&mut self, race: &race::Race) {
+        self.track_id = race.track_id;
+        self.dirt = race.track == 1;
+        self.course = race.course;
+        let (season, weather, ground) = race.conditions();
+        let zero = |v: Option<u32>, old: usize| v.map_or(old, |v| (v as usize).saturating_sub(1));
+        self.season = zero(season, self.season);
+        self.weather = zero(weather, self.weather);
+        self.ground = zero(ground, self.ground);
+        self.race = Some(race.id);
+    }
+
     fn course_data(&mut self, ctx: &egui::Context, dir: &Path) {
         let file = dir.join(LAYOUT_FILE);
         if let Some(receive) = &self.fetching
@@ -131,6 +152,7 @@ impl SimulatorPage {
             match result {
                 Ok(()) => {
                     self.layouts = Layouts::open(&file);
+                    crate::race::reload(dir);
                     self.fetch_error.clear();
                 }
                 Err(e) => self.fetch_error = e,
@@ -165,7 +187,37 @@ impl SimulatorPage {
                 return;
             }
         };
+        let mut picked = None;
+        egui::CollapsingHeader::new("Choose a race")
+            .default_open(true)
+            .show(ui, |ui| {
+                let size = vec2(ui.available_width(), 340.0);
+                ui.allocate_ui(size, |ui| picked = self.races.show(ui, skills));
+            });
+        if let Some(race) = picked {
+            self.pick_race(&race);
+        }
+        let before = (
+            self.track_id,
+            self.dirt,
+            self.course,
+            self.season,
+            self.weather,
+            self.ground,
+        );
         self.choices(ui, &courses);
+        if before
+            != (
+                self.track_id,
+                self.dirt,
+                self.course,
+                self.season,
+                self.weather,
+                self.ground,
+            )
+        {
+            self.race = None;
+        }
         let Some(course) = courses.iter().find(|c| c.id == self.course) else {
             return;
         };
@@ -175,8 +227,13 @@ impl SimulatorPage {
             WEATHERS[self.weather],
             &format!("{} ground", GROUNDS[self.ground]),
         ];
+        let named = self
+            .race
+            .and_then(race::find)
+            .map(|r| format!("{} | ", r.name));
         let title = format!(
-            "{} {} | {} {}m, {}, {}",
+            "{}{} {} | {} {}m, {}, {}",
+            named.unwrap_or_default(),
             course.surface(),
             course.class(),
             course.track,
@@ -245,7 +302,7 @@ impl SimulatorPage {
                 .show_ui(ui, |ui| {
                     for uma in stable {
                         if ui
-                            .selectable_value(&mut self.entrant, Some(uma.id), name(uma))
+                            .pick(&mut self.entrant, Some(uma.id), name(uma))
                             .clicked()
                         {
                             self.style = None;
@@ -269,7 +326,7 @@ impl SimulatorPage {
                 .selected_text(GROUPS[2].1[style])
                 .show_ui(ui, |ui| {
                     for (n, label) in GROUPS[2].1.iter().enumerate() {
-                        ui.selectable_value(&mut self.style, Some(n), *label);
+                        ui.pick(&mut self.style, Some(n), *label);
                     }
                 });
         });
@@ -278,14 +335,14 @@ impl SimulatorPage {
             track: Some(usize::from(course.dirt)),
             distance: Some(course.distance_group()),
             style: Some(style),
-            event: course.event(),
+            event: self.race.or_else(|| course.event()),
         };
         self.stats(ui, uma, skills, course.meters, build);
         let build = Build {
             track: Some(usize::from(course.dirt)),
             distance: Some(course.distance_group()),
             style: Some(style),
-            event: course.event(),
+            event: self.race.or_else(|| course.event()),
         };
         skills_here(ui, uma, skills, build);
     }
@@ -397,7 +454,7 @@ impl SimulatorPage {
                 .selected_text(track_name)
                 .show_ui(ui, |ui| {
                     for (id, name) in &tracks {
-                        ui.selectable_value(&mut self.track_id, *id, *name);
+                        ui.pick(&mut self.track_id, *id, *name);
                     }
                 });
             ui.label("Surface");
@@ -432,7 +489,7 @@ impl SimulatorPage {
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
                     for c in &here {
-                        ui.selectable_value(&mut self.course, c.id, name(c));
+                        ui.pick(&mut self.course, c.id, name(c));
                     }
                 });
             if here.is_empty() {
@@ -451,7 +508,7 @@ impl SimulatorPage {
                     .selected_text(names[*value])
                     .show_ui(ui, |ui| {
                         for (i, name) in names.iter().enumerate() {
-                            ui.selectable_value(value, i, *name);
+                            ui.pick(value, i, *name);
                         }
                     });
                 ui.add_space(6.0);

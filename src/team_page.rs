@@ -10,6 +10,7 @@ use eframe::egui::{self, vec2};
 
 use crate::{
     cards,
+    pick::Pick,
     scroll::LeftScroll,
     stable::StableUma,
     team::{self, PER_RACE, RACES, Team},
@@ -74,11 +75,11 @@ impl TeamPage {
             self.race = (0..RACES.len()).find(|&r| self.team.open(r));
         }
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.race, None, "All open");
+            ui.pick(&mut self.race, None, "All open");
             for (race, (name, ..)) in RACES.into_iter().enumerate() {
                 let label = format!("{name} {}/{PER_RACE}", self.team.race(race).len());
                 ui.add_enabled_ui(self.team.open(race), |ui| {
-                    ui.selectable_value(&mut self.race, Some(race), label);
+                    ui.pick(&mut self.race, Some(race), label);
                 });
             }
         });
@@ -244,7 +245,7 @@ impl TeamPage {
                     .selected_text(label(style))
                     .show_ui(ui, |ui| {
                         for i in 0..styles.len() {
-                            ui.selectable_value(&mut style, i, label(i));
+                            ui.pick(&mut style, i, label(i));
                         }
                     });
                 if style != member.style {

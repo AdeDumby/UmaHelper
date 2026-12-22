@@ -7,6 +7,9 @@ use std::{collections::HashMap, fs, path::Path};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
+/// Where it is kept in the data folder.
+pub const FILE: &str = "course_data.json";
+
 pub const URL: &str =
     "https://raw.githubusercontent.com/alpha123/uma-tools/master/umalator-global/course_data.json";
 

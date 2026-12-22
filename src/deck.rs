@@ -28,9 +28,9 @@ pub struct Build {
     pub track: Option<usize>,
     pub distance: Option<usize>,
     pub style: Option<usize>,
-    /// A particular race, by its id in `race::RACES`.
+    /// A particular race, by its id (see `race::all`).
     #[serde(default)]
-    pub event: Option<u16>,
+    pub event: Option<u32>,
 }
 
 fn bit(track: usize, distance: usize, style: usize) -> u32 {

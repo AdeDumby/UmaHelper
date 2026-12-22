@@ -16,6 +16,7 @@ use crate::{
     deck::{
         self, Build, Deck, Library, RACE_BONUS_TARGET, Refused, SAVED_PER_UMA, SavedDeck, Suits,
     },
+    pick::Pick,
     race,
     scroll::LeftScroll,
     skill_score::{self, Sort},
@@ -223,10 +224,10 @@ impl DeckPage {
                 .height(400.0)
                 .selected_text(before.map_or_else(|| "Anyone".to_owned(), label))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.deck.trainee, None, "Anyone");
+                    ui.pick(&mut self.deck.trainee, None, "Anyone");
                     for trainee in mine {
                         let id = Some(trainee.id);
-                        ui.selectable_value(&mut self.deck.trainee, id, label(trainee.id));
+                        ui.pick(&mut self.deck.trainee, id, label(trainee.id));
                     }
                 });
         });
@@ -244,8 +245,12 @@ impl DeckPage {
             let event = self.deck.build.event;
             let race = event.and_then(race::find);
             self.deck.build = Build {
-                track: race.map(|r| r.track).or_else(|| best(&aptitudes.track)),
+                track: race
+                    .as_ref()
+                    .map(|r| r.track)
+                    .or_else(|| best(&aptitudes.track)),
                 distance: race
+                    .as_ref()
                     .map(|r| r.distance)
                     .or_else(|| best(&aptitudes.distance)),
                 style: best(&aptitudes.style),
@@ -259,11 +264,15 @@ impl DeckPage {
             let chosen = before.and_then(race::find);
             egui::ComboBox::from_id_salt("deck_event")
                 .width(220.0)
-                .selected_text(chosen.map_or("Any", |r| r.name))
+                .selected_text(chosen.as_ref().map_or("Any", |r| r.name.as_str()))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut build.event, None, "Any");
-                    for race in race::RACES {
-                        ui.selectable_value(&mut build.event, Some(race.id), race.name);
+                    ui.pick(&mut build.event, None, "Any");
+                    for race in race::all() {
+                        ui.pick(
+                            &mut build.event,
+                            Some(race.id),
+                            format!("{} {}", race.group, race.name),
+                        );
                     }
                 });
             if let Some(race) = build.event.and_then(race::find) {
@@ -271,7 +280,7 @@ impl DeckPage {
                     build.track = Some(race.track);
                     build.distance = Some(race.distance);
                 }
-                ui.weak(race.details);
+                ui.weak(&race.details);
             }
         });
         let build = &mut self.deck.build;
@@ -290,9 +299,9 @@ impl DeckPage {
                         .width(105.0)
                         .selected_text(chosen.map_or_else(|| "Any".to_owned(), label))
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(chosen, None, "Any");
+                            ui.pick(chosen, None, "Any");
                             for i in 0..names.len() {
-                                ui.selectable_value(chosen, Some(i), label(i));
+                                ui.pick(chosen, Some(i), label(i));
                             }
                         });
                 });
@@ -311,7 +320,7 @@ impl DeckPage {
                 .selected_text(self.order.label())
                 .show_ui(ui, |ui| {
                     for order in Order::ALL {
-                        ui.selectable_value(&mut self.order, order, order.label());
+                        ui.pick(&mut self.order, order, order.label());
                     }
                 });
         });
@@ -322,9 +331,9 @@ impl DeckPage {
                 .width(120.0)
                 .selected_text(text)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.only, None, "anything");
+                    ui.pick(&mut self.only, None, "anything");
                     for sort in Sort::ALL {
-                        ui.selectable_value(&mut self.only, Some(sort), sort.label());
+                        ui.pick(&mut self.only, Some(sort), sort.label());
                     }
                 });
         });

@@ -3,74 +3,281 @@
 //! condition about the course holds. What depends on the other runners is
 //! taken to be possible.
 
-use crate::layouts::Layout;
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, Mutex, RwLock},
+};
+
+use anyhow::Result;
+use rusqlite::Connection;
+
+use crate::layouts::{Layout, Layouts};
 
 pub struct Race {
-    pub id: u16,
-    pub name: &'static str,
-    pub details: &'static str,
+    pub id: u32,
+    pub name: String,
+    pub details: String,
+    /// "CM", "G1", "G2" or "G3".
+    pub group: &'static str,
     /// As `trainees::GROUPS` numbers them.
     pub track: usize,
     pub distance: usize,
     pub meters: u32,
+    /// The game's `race_course_set`.
+    pub course: u32,
     /// The rest as the game's database numbers them.
-    track_id: u32,
+    pub track_id: u32,
     rotation: u32,
-    season: u32,
-    weather: u32,
-    ground_condition: u32,
+    grade: u32,
+    /// What the race fixes; career races leave these to chance.
+    season: Option<u32>,
+    weather: Option<u32>,
+    ground_condition: Option<u32>,
     /// Where each corner starts and ends, with its number. The last one is
-    /// the final corner.
-    corners: &'static [(u32, u32, u32)],
-    uphill: &'static [(u32, u32)],
-    downhill: &'static [(u32, u32)],
+    /// the final corner. Empty (and `known_shape` false) if not known.
+    corners: Vec<(u32, u32, u32)>,
+    uphill: Vec<(u32, u32)>,
+    downhill: Vec<(u32, u32)>,
+    known_shape: bool,
+    /// What `somewhere` has found out already, since many skills share their
+    /// conditions.
+    memo: Mutex<HashMap<(String, Option<usize>), bool>>,
 }
 
-/// The layout is read off the game's course chart, so ends are near, not exact.
-pub const RACES: &[Race] = &[Race {
-    id: 23,
-    name: "CM23 Pisces Cup 2",
-    details: "Nakayama 2000m, right-handed, spring, sunny, firm",
-    track: 0,
-    distance: 2,
-    meters: 2000,
-    track_id: 10005,
-    rotation: 1,
-    season: 1,
-    weather: 1,
-    ground_condition: 1,
-    corners: &[
-        (375, 625, 1),
-        (625, 875, 2),
-        (1200, 1450, 3),
-        (1450, 1690, 4),
-    ],
-    uphill: &[(125, 232), (325, 520), (1817, 1934)],
-    downhill: &[(542, 1023)],
-}];
+/// CM23 Pisces Cup 2 is not in the database yet; its layout is read off the
+/// game's course chart, so ends are near, not exact.
+fn hand_made() -> Race {
+    Race {
+        id: 23,
+        name: "CM23 Pisces Cup 2".into(),
+        details: "Nakayama 2000m, right-handed, spring, sunny, firm".into(),
+        group: "CM",
+        track: 0,
+        distance: 2,
+        meters: 2000,
+        course: 10504,
+        track_id: 10005,
+        rotation: 1,
+        grade: 100,
+        season: Some(1),
+        weather: Some(1),
+        ground_condition: Some(1),
+        corners: vec![
+            (375, 625, 1),
+            (625, 875, 2),
+            (1200, 1450, 3),
+            (1450, 1690, 4),
+        ],
+        uphill: vec![(125, 232), (325, 520), (1817, 1934)],
+        downhill: vec![(542, 1023)],
+        known_shape: true,
+        memo: Mutex::default(),
+    }
+}
 
-/// The layout of a course that has been entered, if it has.
+/// Every race the program knows, once the database has been read.
+static CATALOG: RwLock<Vec<Arc<Race>>> = RwLock::new(Vec::new());
+
+/// All the races, the hand-entered one first.
+pub fn all() -> Vec<Arc<Race>> {
+    let found = CATALOG.read().map(|c| c.clone()).unwrap_or_default();
+    if found.is_empty() {
+        vec![Arc::new(hand_made())]
+    } else {
+        found
+    }
+}
+
+pub fn find(id: u32) -> Option<Arc<Race>> {
+    all().into_iter().find(|r| r.id == id)
+}
+
+impl Race {
+    /// The season, weather and ground the race fixes, as the database numbers
+    /// them (from 1); none for the races of the career, which leave them open.
+    pub fn conditions(&self) -> (Option<u32>, Option<u32>, Option<u32>) {
+        (self.season, self.weather, self.ground_condition)
+    }
+}
+
+/// Reads the races again from the game's database in the data folder (or
+/// wherever the game keeps it), with the downloaded course data.
+pub fn reload(dir: &Path) {
+    let database = Some(dir.join("master.mdb"))
+        .filter(|p| p.exists())
+        .or_else(crate::cards::default_database);
+    let Some(database) = database else { return };
+    let layouts = Layouts::open(&dir.join(crate::layouts::FILE));
+    if let Ok(db) = Connection::open(database) {
+        let _ = install(&db, &layouts);
+    }
+}
+
+/// Reads every Champions Meeting and G1, G2 and G3 race in the game.
+pub fn install(db: &Connection, layouts: &Layouts) -> Result<usize> {
+    let mut races = vec![hand_made()];
+    races.extend(read(db, layouts)?);
+    let count = races.len();
+    if let Ok(mut catalog) = CATALOG.write() {
+        *catalog = races.into_iter().map(Arc::new).collect();
+    }
+    Ok(count)
+}
+
+struct Row {
+    id: u32,
+    name: String,
+    group: &'static str,
+    course: u32,
+    meters: u32,
+    dirt: bool,
+    track_id: u32,
+    track: String,
+    turn: u32,
+    grade: u32,
+    conditions: Option<(u32, u32, u32)>,
+}
+
+fn read(db: &Connection, layouts: &Layouts) -> Result<Vec<Race>> {
+    let from = "from race r
+         join race_course_set c on c.id = r.course_set
+         left join text_data n on n.category = 32 and n.\"index\" = r.id
+         left join text_data t on t.category = 34 and t.\"index\" = c.race_track_id";
+    let columns = "r.id, coalesce(n.text, ''), r.course_set, c.distance, c.ground,
+         c.race_track_id, coalesce(t.text, ''), c.turn, r.grade";
+    let row = |group: &'static str, conditions| {
+        move |r: &rusqlite::Row| -> rusqlite::Result<Row> {
+            Ok(Row {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                group,
+                course: r.get(2)?,
+                meters: r.get(3)?,
+                dirt: r.get::<_, u32>(4)? == 2,
+                track_id: r.get(5)?,
+                track: r.get::<_, String>(6)?.replace(" Racecourse", ""),
+                turn: r.get(7)?,
+                grade: r.get(8)?,
+                conditions,
+            })
+        }
+    };
+    let mut rows = Vec::new();
+    // The Champions Meetings: the first round of each, with its conditions.
+    let mut query = db.prepare(&format!(
+        "select {columns}, k.champions_id, d.season, d.weather, d.ground, cup.text
+         {from}
+         join race_instance i on i.race_id = r.id
+         join champions_race_condition k on k.race_instance_id = i.id and k.round_id = 0
+         join race_condition d on d.id = k.race_condition_id
+         left join text_data cup on cup.category = 206 and cup.\"index\" = k.champions_id
+         group by k.champions_id
+         order by k.champions_id"
+    ))?;
+    let mut meetings = std::collections::BTreeSet::new();
+    for found in query.query_map([], |r| {
+        let base = row("CM", None)(r)?;
+        let number: u32 = r.get(9)?;
+        let conditions = (r.get(10)?, r.get(11)?, r.get(12)?);
+        let cup: Option<String> = r.get(13)?;
+        Ok((
+            number,
+            cup,
+            Row {
+                conditions: Some(conditions),
+                ..base
+            },
+        ))
+    })? {
+        let (number, cup, mut base) = found?;
+        meetings.insert(base.id);
+        base.name = format!("CM{number} {}", cup.unwrap_or(base.name));
+        rows.push(base);
+    }
+    // The graded races of the career, once for each course they are run on.
+    let mut query = db.prepare(&format!(
+        "select {columns} {from}
+         where r.grade in (100, 200, 300)
+           and r.id in (select i.race_id from single_mode_program p
+                        join race_instance i on i.id = p.race_instance_id)
+         order by r.grade, r.id"
+    ))?;
+    let mut seen = std::collections::HashSet::new();
+    for found in query.query_map([], |r| {
+        let group = match r.get::<_, u32>(8)? {
+            100 => "G1",
+            200 => "G2",
+            _ => "G3",
+        };
+        row(group, None)(r)
+    })? {
+        let found = found?;
+        if !meetings.contains(&found.id) && seen.insert((found.name.clone(), found.course)) {
+            rows.push(found);
+        }
+    }
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let shape = layouts.get(r.course);
+            let class = match r.meters {
+                0..=1400 => 0,
+                1401..=1800 => 1,
+                1801..=2400 => 2,
+                _ => 3,
+            };
+            let turn = match r.turn {
+                1 => ", right-handed",
+                2 => ", left-handed",
+                _ => ", straight",
+            };
+            let details = format!(
+                "{} {} {}m{turn}",
+                r.track,
+                if r.dirt { "dirt" } else { "turf" },
+                r.meters
+            );
+            Race {
+                id: r.id,
+                name: r.name,
+                details,
+                group: r.group,
+                track: usize::from(r.dirt),
+                distance: class,
+                meters: r.meters,
+                course: r.course,
+                track_id: r.track_id,
+                rotation: r.turn,
+                grade: r.grade,
+                season: r.conditions.map(|c| c.0),
+                weather: r.conditions.map(|c| c.1),
+                ground_condition: r.conditions.map(|c| c.2),
+                corners: shape.map(|l| l.corners.clone()).unwrap_or_default(),
+                uphill: shape.map(|l| l.uphill.clone()).unwrap_or_default(),
+                downhill: shape.map(|l| l.downhill.clone()).unwrap_or_default(),
+                known_shape: shape.is_some(),
+                memo: Mutex::default(),
+            }
+        })
+        .collect())
+}
+
+/// The layout of a course that has been entered by hand, if it has.
 pub fn layout_of(track_id: u32, meters: u32, track: usize) -> Option<Layout> {
-    let race = RACES
-        .iter()
-        .find(|r| r.track_id == track_id && r.meters == meters && r.track == track)?;
-    Some(Layout {
-        corners: race.corners.to_vec(),
-        uphill: race.uphill.to_vec(),
-        downhill: race.downhill.to_vec(),
+    let race = hand_made();
+    (race.track_id == track_id && race.meters == meters && race.track == track).then_some(Layout {
+        corners: race.corners,
+        uphill: race.uphill,
+        downhill: race.downhill,
     })
 }
 
-/// The particular race that is run on this course, if it has been entered.
-pub fn event_for(track_id: u32, meters: u32, track: usize) -> Option<u16> {
-    let race = RACES
-        .iter()
-        .find(|r| r.track_id == track_id && r.meters == meters && r.track == track)?;
-    Some(race.id)
-}
-
-pub fn find(id: u16) -> Option<&'static Race> {
-    RACES.iter().find(|r| r.id == id)
+/// The particular race that is run on this course, if it has been entered by
+/// hand (the others are picked from the list).
+pub fn event_for(track_id: u32, meters: u32, track: usize) -> Option<u32> {
+    let race = hand_made();
+    (race.track_id == track_id && race.meters == meters && race.track == track).then_some(race.id)
 }
 
 /// The conditions that are about this race and no other.
@@ -126,6 +333,28 @@ impl Race {
         let within = |list: &[(u32, u32)]| list.iter().any(|s| at >= s.0 && at < s.1);
         let (final_start, final_end) = self.corners.last().map_or((0, 0), |c| (c.0, c.1));
         let flag = |yes: bool| Some(compare(u32::from(yes), op, value));
+        // Corners and slopes can't be told until the course data is here.
+        if !self.known_shape
+            && matches!(
+                name,
+                "corner"
+                    | "corner_random"
+                    | "all_corner_random"
+                    | "straight_random"
+                    | "straight_front_type"
+                    | "last_straight_random"
+                    | "is_last_straight"
+                    | "is_last_straight_onetime"
+                    | "is_finalcorner"
+                    | "is_finalcorner_random"
+                    | "is_finalcorner_laterhalf"
+                    | "slope"
+                    | "up_slope_random"
+                    | "down_slope_random"
+            )
+        {
+            return None;
+        }
         let number = |have: u32| Some(compare(have, op, value));
         // Back straights lie between corners.
         let first = self.corners.first().map_or(0, |c| c.0);
@@ -135,12 +364,11 @@ impl Race {
             "distance_type" => number(self.distance as u32 + 1),
             "track_id" => number(self.track_id),
             "rotation" => number(self.rotation),
-            "season" => number(self.season),
-            "weather" => number(self.weather),
-            "ground_condition" => number(self.ground_condition),
+            "season" => self.season.and_then(number),
+            "weather" => self.weather.and_then(number),
+            "ground_condition" => self.ground_condition.and_then(number),
             "is_basis_distance" => flag(self.meters.is_multiple_of(400)),
-            // Champions Meetings are run as top grade races.
-            "grade" => number(100),
+            "grade" => number(self.grade),
             "is_dirtgrade" => flag(false),
             "phase" => number(phase),
             "phase_random" => number(phase),
@@ -159,15 +387,15 @@ impl Race {
             "is_finalcorner_laterhalf" => {
                 flag(at >= (final_start + final_end) / 2 && at < final_end)
             }
-            "slope" => number(if within(self.uphill) {
+            "slope" => number(if within(&self.uphill) {
                 1
-            } else if within(self.downhill) {
+            } else if within(&self.downhill) {
                 2
             } else {
                 0
             }),
-            "up_slope_random" => flag(within(self.uphill)),
-            "down_slope_random" => flag(within(self.downhill)),
+            "up_slope_random" => flag(within(&self.uphill)),
+            "down_slope_random" => flag(within(&self.downhill)),
             "distance_rate" => number(at * 100 / self.meters),
             "distance_rate_after_random" => Some(at * 100 / self.meters >= value),
             "remain_distance" => number(self.meters - at),
@@ -178,6 +406,24 @@ impl Race {
 
     /// Whether this set of conditions, joined by `&`, can all be true at once.
     fn somewhere(&self, alternative: &str, style: Option<usize>) -> bool {
+        let key = (alternative.to_owned(), style);
+        if let Some(&known) = self
+            .memo
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&key).copied())
+            .as_ref()
+        {
+            return known;
+        }
+        let found = self.look_for(alternative, style);
+        if let Ok(mut memo) = self.memo.lock() {
+            memo.insert(key, found);
+        }
+        found
+    }
+
+    fn look_for(&self, alternative: &str, style: Option<usize>) -> bool {
         let parts: Vec<_> = alternative.split('&').filter_map(split).collect();
         let styled = parts.iter().all(|&(name, op, value)| {
             name != "running_style" || style.is_none_or(|s| compare(s as u32 + 1, op, value))
@@ -224,7 +470,7 @@ mod tests {
 
     fn can(condition: &str) -> bool {
         let ways = [(String::new(), condition.to_owned())];
-        RACES[0].can_activate(&ways, Some(1))
+        hand_made().can_activate(&ways, Some(1))
     }
 
     #[test]
@@ -256,6 +502,33 @@ mod tests {
         }
     }
 
+    /// How long all the races take, for one running style.
+    #[test]
+    #[ignore = "needs the game's database"]
+    fn every_race_is_counted_quickly() {
+        use crate::deck::{Build, Suits, suits};
+        let path = std::env::var("UMAHELPER_MDB").unwrap();
+        let db = rusqlite::Connection::open(path).unwrap();
+        let skills = crate::skills::read(&db).unwrap();
+        let count = install(&db, &Layouts::default()).unwrap();
+        let started = std::time::Instant::now();
+        let mut works = 0;
+        for race in all() {
+            let build = Build {
+                track: Some(race.track),
+                distance: Some(race.distance),
+                style: Some(2),
+                event: Some(race.id),
+            };
+            works += skills
+                .iter()
+                .filter(|(_, s)| s.rarity <= 2)
+                .filter(|(id, _)| suits(&skills, **id, build) != Suits::No)
+                .count();
+        }
+        println!("{count} races, {works} in {:?}", started.elapsed());
+    }
+
     /// `UMAHELPER_MDB=master.mdb cargo test -- --ignored counts_for_each_race --nocapture`
     #[test]
     #[ignore = "needs the game's database"]
@@ -276,7 +549,7 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        for race in RACES {
+        for race in all() {
             for style in 0..4 {
                 let build = Build {
                     track: Some(race.track),

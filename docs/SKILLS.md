@@ -133,3 +133,17 @@ The Race page compares EAS with the recommended stats, which therefore no longer
 ## Level-up costs
 
 `src/upgrades.rs` keeps what the database says it takes to raise potential (`card_talent_upgrade`: shoes, each Uma's own sashes, Dream Glimmer) and support card levels (`support_card_level`, in support points; monies are twice that, which matches Game8's table). The monies for potential (20,000 / 100,000 / 150,000 / 200,000) aren't in the database and come from Game8. Icons come from the wiki's "Game Item Icons" category; three sashes (Hanshin J.F., Arima Kinen, M.C. Nambu Hai) have none there, so they show as text.
+
+## Races and type-ahead
+
+The Race page lists every Champions Meeting and every G1/G2/G3 race in the game
+(read from `master.mdb`), each with how many skills work for it and how many are
+made for it. Pick one to fill in the course, season, weather and ground.
+Course shapes come from the downloaded course data; without it, corner and slope
+conditions count as possible.
+
+Every dropdown takes typing: press letters to jump to the first entry starting with
+them (M then E goes to the Mejiros), Enter picks it.
+
+The Cards page can be limited to cards with at least one speed, acceleration,
+recovery, debuff, start, vision or lane skill, and sorted by how many they have.

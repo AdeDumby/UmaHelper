@@ -13,6 +13,7 @@ use eframe::egui::{
 use crate::{
     art::{Art, Icon},
     filter::{Aptitude, Filter, Sort},
+    pick::Pick,
     scroll::LeftScroll,
     skills::{self as skill_list, Skills},
     textures::{Texture, Textures, game_font},
@@ -233,20 +234,14 @@ impl UmasPage {
                     ui.horizontal(|ui| {
                         ui.label("Stars");
                         for value in 1..=5 {
-                            changed |= ui
-                                .selectable_value(&mut uma.stars, value, value.to_string())
-                                .changed();
+                            changed |= ui.pick(&mut uma.stars, value, value.to_string()).changed();
                         }
                     });
                     ui.horizontal(|ui| {
                         ui.label("Potential");
                         for value in 1..=5 {
                             changed |= ui
-                                .selectable_value(
-                                    &mut uma.potential,
-                                    Some(value),
-                                    value.to_string(),
-                                )
+                                .pick(&mut uma.potential, Some(value), value.to_string())
                                 .changed();
                         }
                     });
@@ -350,7 +345,7 @@ fn aptitude_choices(ui: &mut egui::Ui, wanted: &mut Aptitude) {
             .show_ui(ui, |ui| {
                 for value in (1..=8).rev() {
                     let text = grade(value).to_string();
-                    ui.selectable_value(&mut wanted.at_least, value, text);
+                    ui.pick(&mut wanted.at_least, value, text);
                 }
             });
     });

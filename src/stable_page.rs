@@ -11,6 +11,7 @@ use image::RgbaImage;
 use crate::{
     art::{Art, Icon},
     cards,
+    pick::Pick,
     ranks::{self, StatRank},
     skills::{self as skill_list, Skills},
     sparks::{self, Kind as SparkKind, Spark},
@@ -563,7 +564,7 @@ impl StablePage {
                 .selected_text(self.new_spark.0.label())
                 .show_ui(ui, |ui| {
                     for kind in SparkKind::ALL {
-                        ui.selectable_value(&mut self.new_spark.0, kind, kind.label());
+                        ui.pick(&mut self.new_spark.0, kind, kind.label());
                     }
                 });
             ui.add(

@@ -62,7 +62,7 @@ impl Course {
     }
 
     /// The particular race run here, if it is known.
-    pub fn event(&self) -> Option<u16> {
+    pub fn event(&self) -> Option<u32> {
         race::event_for(self.track_id, self.meters, usize::from(self.dirt))
     }
 

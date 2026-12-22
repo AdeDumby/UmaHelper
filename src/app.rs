@@ -16,7 +16,8 @@ use crate::{
     cards_page::CardsPage,
     deck_page::DeckPage,
     download::{Downloads, Wanted},
-    reader,
+    pick::Pick,
+    race, reader,
     settings::{self, Settings},
     simulator_page::SimulatorPage,
     stable_page::StablePage,
@@ -173,6 +174,7 @@ impl App {
                 .filter(|p| p.exists())
                 .or_else(cards::default_database);
             let upgrades = Upgrades::open(dir, database.as_deref());
+            race::reload(dir);
             Ok(Data {
                 store,
                 umas,
@@ -227,6 +229,7 @@ impl App {
                     let _ = fs::copy(path, self.dir.join("master.mdb"));
                 }
                 data.upgrades = Upgrades::rebuild(&self.dir, path);
+                race::reload(&self.dir);
                 self.simulator_page = SimulatorPage::new(&self.dir);
                 self.import_error.clear();
                 self.needs_import = needs_import(data, &self.dir);
@@ -428,7 +431,7 @@ impl App {
                 .selected_text(self.kind.label())
                 .show_ui(ui, |ui| {
                     for kind in ScreenKind::ALL {
-                        ui.selectable_value(&mut self.kind, kind, kind.label());
+                        ui.pick(&mut self.kind, kind, kind.label());
                     }
                 });
             save = ui.button("Save").clicked();
@@ -577,7 +580,7 @@ fn review_cards(ui: &mut egui::Ui, cards: &Cards, rows: &mut [CardRow]) {
                 )
                 .show_ui(ui, |ui| {
                     for card in cards.released() {
-                        ui.selectable_value(&mut row.id, Some(card.id), label(card.id));
+                        ui.pick(&mut row.id, Some(card.id), label(card.id));
                     }
                 });
             ui.add(egui::DragValue::new(&mut row.limit_break).range(0..=4));
@@ -650,7 +653,7 @@ fn choose_uma(ui: &mut egui::Ui, row: usize, umas: &Trainees, id: &mut Option<u3
         .selected_text(id.map_or_else(|| "Who is this?".to_owned(), label))
         .show_ui(ui, |ui| {
             for trainee in umas.released() {
-                ui.selectable_value(id, Some(trainee.id), label(trainee.id));
+                ui.pick(id, Some(trainee.id), label(trainee.id));
             }
         });
 }

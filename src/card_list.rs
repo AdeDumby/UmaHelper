@@ -6,6 +6,7 @@ use std::{cmp::Ordering, collections::BTreeSet};
 use crate::{
     cards::{Card, Owned},
     events::{self, Events},
+    skill_score,
     skills::{self, Skills},
 };
 
@@ -56,6 +57,22 @@ fn all_skills(card: &Card, choices: &Events) -> BTreeSet<u32> {
     all
 }
 
+/// How many of the card's skills do this kind of thing.
+pub fn kind_count(
+    card: &Card,
+    skills: &Skills,
+    choices: &Events,
+    kind: skill_score::Sort,
+) -> usize {
+    all_skills(card, choices)
+        .into_iter()
+        .filter(|id| {
+            let stats = skills.get(id).and_then(|s| s.stats.as_ref());
+            stats.is_some_and(|t| kind.matches(t))
+        })
+        .count()
+}
+
 /// Whether the card has everything asked for: parts of skill or boost names,
 /// separated by commas.
 pub fn has(card: &Card, names: &Skills, choices: &Events, wanted: &str) -> bool {
@@ -92,6 +109,8 @@ pub enum Sort {
     Name,
     SkillCount,
     BoostCount,
+    /// By how many of its skills do this.
+    Kind(skill_score::Sort),
     /// By how much of one boost.
     Boost(String),
 }
@@ -104,12 +123,25 @@ impl Sort {
             Self::Name => "Name",
             Self::SkillCount => "Number of skills",
             Self::BoostCount => "Number of boosts",
+            Self::Kind(skill_score::Sort::Speed) => "Most speed skills",
+            Self::Kind(skill_score::Sort::Acceleration) => "Most acceleration skills",
+            Self::Kind(skill_score::Sort::Recovery) => "Most recovery skills",
+            Self::Kind(skill_score::Sort::Debuff) => "Most debuff skills",
+            Self::Kind(skill_score::Sort::Start) => "Most start skills",
+            Self::Kind(skill_score::Sort::Vision) => "Most vision skills",
+            Self::Kind(skill_score::Sort::Lane) => "Most lane skills",
             Self::Boost(name) => name,
         }
     }
 
     /// The number a card is ordered by, if it has one for this order.
-    pub fn value(&self, card: &Card, owned: Option<&Owned>, choices: &Events) -> Option<i32> {
+    pub fn value(
+        &self,
+        card: &Card,
+        owned: Option<&Owned>,
+        choices: &Events,
+        skills: &Skills,
+    ) -> Option<i32> {
         let at = level(card, owned);
         match self {
             Self::Rarity => Some(i32::from(card.rarity)),
@@ -121,6 +153,7 @@ impl Sort {
                 let held = names.iter().filter(|n| boost(card, n, at).is_some());
                 Some(held.count() as i32)
             }
+            Self::Kind(kind) => Some(kind_count(card, skills, choices, *kind) as i32),
             Self::Boost(name) => boost(card, name, at).map(|(value, _)| value),
         }
     }
@@ -198,7 +231,10 @@ mod tests {
         ));
         // Mood Effect is 40% at level 30, as the card's panel shows.
         assert_eq!(boost(card, "Mood Effect", 30), Some((40, true)));
-        assert_eq!(Sort::SkillCount.value(card, None, &none), Some(7));
+        assert_eq!(
+            Sort::SkillCount.value(card, None, &none, &Skills::default()),
+            Some(7)
+        );
         assert!(boost_names(&cards.all).contains("Friendship Bonus"));
     }
 }

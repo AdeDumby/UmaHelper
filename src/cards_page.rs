@@ -10,8 +10,9 @@ use crate::{
     card_tile,
     cards::{Card, Cards, Kind, Owned},
     events,
+    pick::Pick,
     scroll::LeftScroll,
-    skills,
+    skill_score, skills,
     textures::{Texture, Textures, game_font},
     upgrades::{self, Upgrades},
 };
@@ -34,6 +35,8 @@ enum Tab {
 #[derive(Default)]
 pub struct CardsPage {
     search: String,
+    /// Only cards with a skill that does this.
+    only: Option<skill_score::Sort>,
     rarities: BTreeSet<u8>,
     kinds: BTreeSet<Kind>,
     owned_only: bool,
@@ -80,6 +83,18 @@ impl CardsPage {
             let hint = "Has skill or boost (commas for several)";
             let field = egui::TextEdit::singleline(&mut self.ability).hint_text(hint);
             ui.add(field.desired_width(280.0));
+            ui.label("Only with a");
+            let text = self.only.map_or("skill", skill_score::Sort::label);
+            egui::ComboBox::from_id_salt("cards_only")
+                .width(110.0)
+                .selected_text(text)
+                .show_ui(ui, |ui| {
+                    ui.pick(&mut self.only, None, "skill");
+                    for kind in skill_score::Sort::ALL {
+                        ui.pick(&mut self.only, Some(kind), kind.label());
+                    }
+                });
+            ui.label("skill");
             self.sort_controls(ui, cards);
         });
         ui.horizontal_wrapped(|ui| {
@@ -104,6 +119,10 @@ impl CardsPage {
             .filter(|c| !self.owned_only || cards.owned.contains_key(&c.id))
             .filter(|c| !self.can_level || can_level(c, cards.owned.get(&c.id)))
             .filter(|c| card_list::has(c, &cards.skills, &cards.choices, &self.ability))
+            .filter(|c| {
+                self.only
+                    .is_none_or(|k| card_list::kind_count(c, &cards.skills, &cards.choices, k) > 0)
+            })
             .filter(|c| {
                 let name = format!("{} {}", c.character, c.title).to_lowercase();
                 name.contains(&search)
@@ -179,14 +198,17 @@ impl CardsPage {
                     Sort::Name,
                     Sort::SkillCount,
                     Sort::BoostCount,
-                ] {
+                ]
+                .into_iter()
+                .chain(skill_score::Sort::ALL.map(Sort::Kind))
+                {
                     let label = sort.label().to_owned();
-                    ui.selectable_value(&mut self.sort, sort, label);
+                    ui.pick(&mut self.sort, sort, label);
                 }
                 ui.separator();
                 for name in card_list::boost_names(&cards.all) {
                     let sort = Sort::Boost(name.to_owned());
-                    ui.selectable_value(&mut self.sort, sort, name);
+                    ui.pick(&mut self.sort, sort, name);
                 }
             });
         // Highest first, but names from A.
@@ -203,7 +225,7 @@ impl CardsPage {
         let owned = cards.owned.get(&card.id);
         Key {
             owned: owned.is_some(),
-            value: self.sort.value(card, owned, &cards.choices),
+            value: self.sort.value(card, owned, &cards.choices, &cards.skills),
             name: format!("{} {}", card.character, card.title).to_lowercase(),
         }
     }
@@ -212,13 +234,14 @@ impl CardsPage {
     /// on the strip.
     fn sorted_by(&self, ui: &egui::Ui, tile: egui::Rect, cards: &Cards, card: &Card) {
         let owned = cards.owned.get(&card.id);
-        let Some(value) = self.sort.value(card, owned, &cards.choices) else {
+        let Some(value) = self.sort.value(card, owned, &cards.choices, &cards.skills) else {
             return;
         };
         let text = match &self.sort {
             Sort::Rarity | Sort::Level | Sort::Name => return,
             Sort::SkillCount => format!("{value} skills"),
             Sort::BoostCount => format!("{value} boosts"),
+            Sort::Kind(kind) => format!("{value} {}", kind.label()),
             Sort::Boost(name) => {
                 let at = card_list::level(card, owned);
                 let percent = card_list::boost(card, name, at).is_some_and(|b| b.1);
@@ -335,7 +358,7 @@ impl CardsPage {
             ui.horizontal(|ui| {
                 ui.label("Limit break");
                 for value in 0..=4 {
-                    ui.selectable_value(&mut entry.limit_break, value, value.to_string());
+                    ui.pick(&mut entry.limit_break, value, value.to_string());
                 }
             });
             let cap = card.level_cap(entry.limit_break);
