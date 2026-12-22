@@ -116,8 +116,21 @@ pub fn reload(dir: &Path) {
 
 /// Reads every Champions Meeting and G1, G2 and G3 race in the game.
 pub fn install(db: &Connection, layouts: &Layouts) -> Result<usize> {
-    let mut races = vec![hand_made()];
-    races.extend(read(db, layouts)?);
+    let mut races = read(db, layouts)?;
+    // The hand-entered CM only stands in until the game's data has it.
+    let hand = hand_made();
+    if !races
+        .iter()
+        .any(|r| r.group == "CM" && r.name.starts_with(&format!("CM{} ", hand.id)))
+    {
+        races.push(hand);
+    }
+    // Champions Meetings first, the newest on top; future ones appear by themselves.
+    let number = |r: &Race| {
+        let n = r.name.strip_prefix("CM").and_then(|n| n.split(' ').next());
+        n.and_then(|n| n.parse::<u32>().ok())
+    };
+    races.sort_by_key(|r| std::cmp::Reverse(number(r).filter(|_| r.group == "CM")));
     let count = races.len();
     if let Ok(mut catalog) = CATALOG.write() {
         *catalog = races.into_iter().map(Arc::new).collect();
