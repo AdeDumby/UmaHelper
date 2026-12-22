@@ -205,8 +205,14 @@ impl CardsPage {
                     let label = sort.label().to_owned();
                     ui.pick(&mut self.sort, sort, label);
                 }
+                let names = card_list::boost_names(&cards.all);
+                for name in ["Hint Levels", "Hint Frequency"] {
+                    if names.contains(name) {
+                        ui.pick(&mut self.sort, Sort::Boost(name.to_owned()), name);
+                    }
+                }
                 ui.separator();
-                for name in card_list::boost_names(&cards.all) {
+                for name in names {
                     let sort = Sort::Boost(name.to_owned());
                     ui.pick(&mut self.sort, sort, name);
                 }
