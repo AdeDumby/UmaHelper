@@ -18,8 +18,8 @@ use crate::{art::Icon, ranks, skills::Skills, stable::StableUma, trainees::Train
 const SCALE: f32 = 1.0;
 /// Room beside the window for the arrows that stick out of it.
 const MARGIN: i32 = 14;
-const FONT: &[u8] = include_bytes!("../assets/fonts/Nunito-Bold-latin.ttf");
-const HEAVY: &[u8] = include_bytes!("../assets/fonts/Nunito-ExtraBold-latin.ttf");
+const FONT: &[u8] = include_bytes!("../assets/fonts/Hind-SemiBold-latin.ttf");
+const HEAVY: &[u8] = include_bytes!("../assets/fonts/Hind-Bold-latin.ttf");
 /// How much taller than the font's own shape letters are drawn.
 const TALL: f32 = 1.0;
 
@@ -500,7 +500,7 @@ impl Canvas {
             return;
         };
         let (bw, bh) = ((x1 - x0 + 1) as f32, (y1 - y0 + 1) as f32);
-        let scale = (centre.1 + radius - top) / bh;
+        let scale = (centre.1 + radius - top) / bh * 1.17;
         let size = ((bw * scale).max(1.0) as u32, (bh * scale).max(1.0) as u32);
         let part = imageops::crop_imm(&cut, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image();
         let fitted = imageops::resize(&part, size.0, size.1, FilterType::Lanczos3);
@@ -628,7 +628,7 @@ fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees) {
     // The gold ring, and her in front of it with her ears sticking out above.
     c.sprite(sp.get("ring"), 56.0, 84.0);
     c.heavy(false);
-    c.character(&umas.picture(uma.trainee), (151.4, 181.3), 77.0, 86.0);
+    c.character(&umas.picture(uma.trainee), (152.0, 181.3), 77.0, 73.0);
 
     c.heavy(true);
     if let Some(rating) = uma.rating {
@@ -665,31 +665,28 @@ fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees) {
     c.sprite(sp.get("pencil"), 720.0, 240.0);
 }
 
-/// Takes the frame and the backdrop off her icon: whatever is white or pale blue and
-/// reaches the edge of the picture through other such pixels goes see-through.
+/// Takes the frame and the backdrop off her icon, keeping only her: hair, skin, the blue
+/// of her clothes and anything dark. Pale, greyish and lavender pixels are the frame.
 fn cut_out(icon: &RgbaImage) -> RgbaImage {
-    let (w, h) = icon.dimensions();
-    let backdrop = |p: &Rgba<u8>| {
-        let [r, g, b, a] = p.0.map(i32::from);
-        let (lo, hi) = (r.min(g).min(b), r.max(g).max(b));
-        a < 40
-            || (hi - lo <= 22 && lo >= 205)
-            || (b > r + 8 && b >= g && hi >= 185 && hi - lo <= 75)
-    };
-    let mut gone = vec![false; (w * h) as usize];
-    let mut queue = Vec::new();
-    for x in 0..w {
-        queue.extend([(x, 0), (x, h - 1)]);
-    }
-    for y in 0..h {
-        queue.extend([(0, y), (w - 1, y)]);
-    }
+    let (w, h) = (icon.width() as usize, icon.height() as usize);
+    let mut mask: Vec<bool> = icon
+        .pixels()
+        .map(|p| {
+            let [r, g, b, a] = p.0.map(i32::from);
+            let (lo, hi) = (r.min(g).min(b), r.max(g).max(b));
+            a > 40 && (r > b + 12 || hi - lo > 80 || hi < 115)
+        })
+        .collect();
+    mask = grow(&grow(&mask, w, h, 2, true), w, h, 2, false);
+    // Whatever the outside can't reach is part of her (eyes, a pale ribbon).
+    let mut outside = vec![false; w * h];
+    let mut queue: Vec<(usize, usize)> = (0..w).flat_map(|x| [(x, 0), (x, h - 1)]).collect();
+    queue.extend((0..h).flat_map(|y| [(0, y), (w - 1, y)]));
     while let Some((x, y)) = queue.pop() {
-        let i = (y * w + x) as usize;
-        if gone[i] || !backdrop(icon.get_pixel(x, y)) {
+        if outside[y * w + x] || mask[y * w + x] {
             continue;
         }
-        gone[i] = true;
+        outside[y * w + x] = true;
         if x > 0 {
             queue.push((x - 1, y));
         }
@@ -703,15 +700,60 @@ fn cut_out(icon: &RgbaImage) -> RgbaImage {
             queue.push((x, y + 1));
         }
     }
-    let kept = gone.iter().filter(|g| !**g).count();
-    let mut out = icon.clone();
-    // If that took nearly everything or nearly nothing, the backdrop wasn't what was expected.
-    if kept * 10 < (w * h) as usize || kept * 10 > (w * h) as usize * 9 {
-        return out;
+    let mut mask: Vec<bool> = outside.iter().map(|o| !o).collect();
+    // Her pale clothes at the bottom reach the edge, so fill each lower row across.
+    let rows: Vec<usize> = (0..h)
+        .filter(|y| mask[y * w..(y + 1) * w].iter().any(|m| *m))
+        .collect();
+    if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
+        let from = first + (last - first) * 58 / 100;
+        for y in from..=*last {
+            let row = &mut mask[y * w..(y + 1) * w];
+            if let (Some(l), Some(r)) = (row.iter().position(|m| *m), row.iter().rposition(|m| *m))
+            {
+                row[l..=r].fill(true);
+            }
+        }
     }
+    let kept = mask.iter().filter(|m| **m).count();
+    // If that took nearly everything or nearly nothing, the picture wasn't what was expected.
+    if kept * 10 < w * h || kept * 10 > w * h * 9 {
+        return icon.clone();
+    }
+    let soft = grow(&mask, w, h, 1, true);
+    let mut out = icon.clone();
     for (x, y, p) in out.enumerate_pixels_mut() {
-        if gone[(y * w + x) as usize] {
-            p.0[3] = 0;
+        let i = y as usize * w + x as usize;
+        p.0[3] = if mask[i] {
+            p.0[3]
+        } else if soft[i] {
+            p.0[3] / 3
+        } else {
+            0
+        };
+    }
+    out
+}
+
+/// Spreads (`outwards`) or shrinks a mask by `n` pixels.
+fn grow(mask: &[bool], w: usize, h: usize, n: usize, outwards: bool) -> Vec<bool> {
+    let mut out = vec![false; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let (x0, x1) = (x.saturating_sub(n), (x + n).min(w - 1));
+            let (y0, y1) = (y.saturating_sub(n), (y + n).min(h - 1));
+            let mut any = false;
+            let mut all = true;
+            for yy in y0..=y1 {
+                for xx in x0..=x1 {
+                    if mask[yy * w + xx] {
+                        any = true;
+                    } else {
+                        all = false;
+                    }
+                }
+            }
+            out[y * w + x] = if outwards { any } else { all };
         }
     }
     out

@@ -1,5 +1,5 @@
-`Nunito-Bold-latin.ttf` and `Nunito-ExtraBold-latin.ttf` are Nunito (weights 700 and 800) from
-[Google Fonts](https://github.com/google/fonts/tree/main/ofl/nunito), cut down to Latin letters, under
+`Hind-SemiBold-latin.ttf` and `Hind-Bold-latin.ttf` are Hind (Indian Type Foundry) from
+[Google Fonts](https://github.com/google/fonts/tree/main/ofl/hind), cut down to Latin letters, under
 the SIL Open Font License. They stand in for the game's own lettering.
 
 `assets/ui/` holds pieces of the game's details window (title bar, frames, skill plates, buttons)
