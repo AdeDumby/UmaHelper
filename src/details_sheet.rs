@@ -16,11 +16,13 @@ use crate::{art::Icon, ranks, skills::Skills, stable::StableUma, trainees::Train
 
 /// Everything is laid out in the game window's own pixels, then drawn at `SCALE` times.
 const SCALE: f32 = 1.0;
-/// Room beside the window for the arrows that stick out of it.
-const MARGIN: i32 = 14;
+/// Room beside the window, for anything that sticks out of it.
+const MARGIN: i32 = 0;
 const FONT: &[u8] = include_bytes!("../assets/fonts/Hind-SemiBold-latin.ttf");
 /// The digits keep this face; it matches the game's numbers.
 const DIGITS: &[u8] = include_bytes!("../assets/fonts/Nunito-Bold-latin.ttf");
+/// The stars, notes, hearts and so on that some names have.
+const SYMBOLS: &[u8] = include_bytes!("../assets/fonts/Symbols-Bold.ttf");
 const HEAVY: &[u8] = include_bytes!("../assets/fonts/Hind-Bold-latin.ttf");
 /// How much taller than the font's own shape letters are drawn.
 const TALL: f32 = 1.0;
@@ -48,6 +50,7 @@ struct Canvas {
     body: FontRef<'static>,
     heavy: FontRef<'static>,
     digits: FontRef<'static>,
+    symbols: FontRef<'static>,
     /// How much taller than wide letters are drawn at the moment.
     tall: f32,
 }
@@ -76,6 +79,7 @@ impl Canvas {
             body: FontRef::try_from_slice(FONT).context("the font")?,
             heavy: FontRef::try_from_slice(HEAVY).context("the heavy font")?,
             digits: FontRef::try_from_slice(DIGITS).context("the digit font")?,
+            symbols: FontRef::try_from_slice(SYMBOLS).context("the symbol font")?,
             tall: TALL,
         })
     }
@@ -234,6 +238,24 @@ impl Canvas {
         }
     }
 
+    /// The face that has this character, with the scale to draw it at: the current
+    /// face, or the symbols where that has nothing for it.
+    fn face(&self, c: char, size: f32, tall: f32) -> (FontRef<'static>, PxScale) {
+        let font = if self.font.glyph_id(c).0 == 0 && self.symbols.glyph_id(c).0 != 0 {
+            &self.symbols
+        } else {
+            &self.font
+        };
+        let height = font.height_unscaled();
+        let em = font.units_per_em().unwrap_or(height);
+        let base = size * SCALE * height / em;
+        let scale = PxScale {
+            x: base,
+            y: base * self.tall * tall,
+        };
+        (font.clone(), scale)
+    }
+
     /// Switches between the regular lettering and the heavier one.
     fn heavy(&mut self, on: bool) {
         self.tall = TEXT_TALL;
@@ -251,9 +273,12 @@ impl Canvas {
     }
 
     fn glyph_width(&self, text: &str, size: f32) -> f32 {
-        let scaled = self.font.as_scaled(self.scale(size));
         text.chars()
-            .map(|c| scaled.h_advance(scaled.glyph_id(c)))
+            .map(|c| {
+                let (font, scale) = self.face(c, size, 1.0);
+                let scaled = font.as_scaled(scale);
+                scaled.h_advance(scaled.glyph_id(c))
+            })
             .sum::<f32>()
             / SCALE
     }
@@ -268,13 +293,15 @@ impl Canvas {
     fn shaded(&mut self, x: f32, y: f32, size: f32, tall: f32, colors: (Color, Color), text: &str) {
         let mut scale = self.scale(size);
         scale.y *= tall;
-        let font = self.font.clone();
-        let scaled = font.as_scaled(scale);
+        let main = self.font.clone();
+        let scaled = main.as_scaled(scale);
         let mut pen = x * SCALE;
         let base = y * SCALE + (scaled.ascent() + scaled.descent()) / 2.0;
         let cap = scale.y * 0.52;
         let (top, foot) = (y * SCALE - cap / 2.0 * 1.45, y * SCALE + cap / 2.0 * 1.45);
         for c in text.chars() {
+            let (font, scale) = self.face(c, size, tall);
+            let scaled = font.as_scaled(scale);
             let id = scaled.glyph_id(c);
             let glyph = id.with_scale_and_position(scale, ab_glyph::point(pen, base));
             pen += scaled.h_advance(id);
@@ -849,42 +876,6 @@ fn visible_box(image: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
     found
 }
 
-/// A line of some thickness through points.
-fn stroke(c: &mut Canvas, points: &[(f32, f32)], width: f32, color: Color) {
-    for pair in points.windows(2) {
-        let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
-        let (dx, dy) = (x1 - x0, y1 - y0);
-        let len = (dx * dx + dy * dy).sqrt();
-        let (nx, ny) = (-dy / len * width / 2.0, dx / len * width / 2.0);
-        c.polygon(
-            &[
-                (x0 + nx, y0 + ny),
-                (x1 + nx, y1 + ny),
-                (x1 - nx, y1 - ny),
-                (x0 - nx, y0 - ny),
-            ],
-            color,
-        );
-    }
-    for &(x, y) in points {
-        c.circle(x, y, width / 2.0, color);
-    }
-}
-
-/// The two chevrons beside the aptitudes: thick, pale inside, with a green edge, half outside the window.
-fn arrows(c: &mut Canvas) {
-    for side in [-1.0_f32, 1.0] {
-        let at = |x: f32, y: f32| if side < 0.0 { (x, y) } else { (PANEL_W - x, y) };
-        let shape = [at(25.0, 449.0), at(3.0, 476.0), at(25.0, 503.0)];
-        stroke(c, &shape, 18.0, [96, 168, 8, 255]);
-        stroke(c, &shape, 14.0, [236, 234, 242, 255]);
-        let inner = [at(25.0, 449.5), at(5.0, 474.0)];
-        stroke(c, &inner, 6.0, [250, 249, 253, 255]);
-        let low = [at(6.0, 479.0), at(25.0, 502.5)];
-        stroke(c, &low, 5.0, [218, 214, 228, 255]);
-    }
-}
-
 fn group_digits(n: u32) -> String {
     let digits = n.to_string();
     let mut out = String::new();
@@ -1024,7 +1015,6 @@ pub fn render(uma: &StableUma, umas: &Trainees, skills: &Skills, art: &Path) -> 
     c.sprite(sp.get("title"), 0.0, 0.0);
     stats(&mut c, &sp, uma, art);
     aptitudes(&mut c, &sp, uma, art);
-    arrows(&mut c);
     c.sprite(sp.get("tabs"), 8.0, 559.0);
 
     c.flat(
