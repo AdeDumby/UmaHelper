@@ -99,8 +99,12 @@ struct Row {
     suits: Suits,
     /// In metres, for the deck's race.
     value: f32,
-    /// Skill points to get it: after the best hint discount, 0 if it comes free.
+    /// Skill points to get it, with the base skill if it needs one and after
+    /// any hint discount.
     best_cost: Option<u32>,
+    /// What the skill alone costs, and the white skill it needs first.
+    own_cost: Option<u32>,
+    base: Option<(u32, u32)>,
     average_hint: f32,
     /// The Uma first, then the cards in the deck's order.
     from: Vec<Source>,
@@ -155,23 +159,40 @@ fn gather(cards: &Cards, umas: &Trainees, trainee: u32, saved: &SavedDeck) -> Ve
             give(id, n + 1, &|s| s.event = true);
         }
     }
-    rows.into_iter()
-        .map(|(id, from)| {
-            let cost = cards
-                .skills
-                .get(&id)
-                .and_then(|s| s.stats.as_ref())
-                .and_then(|t| t.cost);
-            let top = from.iter().map(|s| s.hint).max().unwrap_or(0);
-            // Gotten by an event or as her own, it costs nothing.
-            let free = from.iter().any(|s| s.own || s.event);
-            let best_cost = cost.map(|c| {
-                if free {
-                    0
-                } else {
-                    c * (100 - discount(top)) / 100
-                }
-            });
+    // Only hints bring a price down; what an event or her own list gives
+    // is still given the price it would cost.
+    let top_hint = |id: u32| {
+        rows.get(&id)
+            .and_then(|from| from.iter().map(|s| s.hint).max())
+            .unwrap_or(0)
+    };
+    let price = |id: u32| -> Option<u32> {
+        let cost = cards.skills.get(&id)?.stats.as_ref()?.cost?;
+        Some(cost * (100 - discount(top_hint(id))) / 100)
+    };
+    // A gold skill is learned on top of the white one it grows from.
+    let base_of = |id: u32| -> Option<(u32, u32)> {
+        let stats = cards.skills.get(&id)?.stats.as_ref()?;
+        if cards.skills.get(&id)?.rarity != 2 {
+            return None;
+        }
+        let (base, _) = cards
+            .skills
+            .iter()
+            .filter(|(_, s)| s.rarity == 1)
+            .filter_map(|(&other, s)| Some((other, s.stats.as_ref()?)))
+            .filter(|(_, t)| {
+                t.group == stats.group && t.group_rate > 0 && t.group_rate < stats.group_rate
+            })
+            .max_by_key(|(_, t)| t.group_rate)
+            .map(|(other, t)| (other, t.group_rate))?;
+        Some((base, price(base)?))
+    };
+    rows.iter()
+        .map(|(&id, from)| {
+            let own_cost = price(id);
+            let base = base_of(id);
+            let best_cost = own_cost.map(|c| c + base.map_or(0, |b| b.1));
             let hints: Vec<f32> = from
                 .iter()
                 .filter(|s| s.hint > 0)
@@ -187,8 +208,10 @@ fn gather(cards: &Cards, umas: &Trainees, trainee: u32, saved: &SavedDeck) -> Ve
                 suits: deck::suits(&cards.skills, id, saved.build),
                 value: skill_score::value(&cards.skills, id, saved.build),
                 best_cost,
+                own_cost,
+                base,
                 average_hint,
-                from,
+                from: from.clone(),
             }
         })
         .collect()
@@ -506,10 +529,29 @@ impl Review {
                 );
             };
             figure(ui, format!("{:+.1} m", row.value));
-            figure(
-                ui,
-                row.best_cost
-                    .map_or_else(|| "?".to_owned(), |c| c.to_string()),
+            ui.allocate_ui_with_layout(
+                vec2(FIGURE_WIDTH, ROW_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_size(vec2(FIGURE_WIDTH, ROW_HEIGHT));
+                    let total = row
+                        .best_cost
+                        .map_or_else(|| "?".to_owned(), |c| c.to_string());
+                    let Some((base, base_cost)) = row.base else {
+                        ui.label(total);
+                        return;
+                    };
+                    // A gold skill: the total, then what it is made of.
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let label = ui.label(total);
+                        let own = row.own_cost.unwrap_or(0);
+                        let parts = format!("{base_cost} + {own}");
+                        ui.label(egui::RichText::new(parts).size(11.5).weak());
+                        let base = skills::name(&cards.skills, base);
+                        label.on_hover_text(format!("{base}: {base_cost}\nThis skill: {own}"));
+                    });
+                },
             );
             figure(
                 ui,
