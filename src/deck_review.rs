@@ -170,6 +170,33 @@ fn gather(cards: &Cards, umas: &Trainees, trainee: u32, saved: &SavedDeck) -> Ve
         let cost = cards.skills.get(&id)?.stats.as_ref()?.cost?;
         Some(cost * (100 - discount(top_hint(id))) / 100)
     };
+    // The base skill of a gold one isn't taken as hinted for certain: how
+    // likely it is to come up in a run, from each card that hints it, sets how
+    // much of the discount is counted.
+    let expected_price = |id: u32| -> Option<u32> {
+        let cost = cards.skills.get(&id)?.stats.as_ref()?.cost?;
+        let mut chances: Vec<(u32, f32)> = Vec::new();
+        for (n, card) in members.iter().enumerate() {
+            let hint = rows.get(&id).map_or(0, |from| from[n + 1].hint);
+            if hint == 0 {
+                continue;
+            }
+            let level = card_list::level(card, cards.owned.get(&card.id));
+            let more = card_list::boost(card, "Hint Frequency", level).map_or(0, |b| b.0);
+            let events = HINTS_PER_RUN * (100 + more.max(0)) as f32 / 100.0;
+            // Each hint picks one of the card's hint skills.
+            let each = 1.0 / card.hints.len().max(1) as f32;
+            chances.push((discount(hint), 1.0 - (1.0 - each).powf(events)));
+        }
+        // Counting the best discounts first, each only if the better ones missed.
+        chances.sort_by_key(|c| std::cmp::Reverse(c.0));
+        let (mut missed, mut expected) = (1.0_f32, 0.0_f32);
+        for (off, chance) in chances {
+            expected += missed * chance * off as f32;
+            missed *= 1.0 - chance;
+        }
+        Some((cost as f32 * (100.0 - expected) / 100.0).round() as u32)
+    };
     // A gold skill is learned on top of the white one it grows from.
     let base_of = |id: u32| -> Option<(u32, u32)> {
         let stats = cards.skills.get(&id)?.stats.as_ref()?;
@@ -186,7 +213,7 @@ fn gather(cards: &Cards, umas: &Trainees, trainee: u32, saved: &SavedDeck) -> Ve
             })
             .max_by_key(|(_, t)| t.group_rate)
             .map(|(other, t)| (other, t.group_rate))?;
-        Some((base, price(base)?))
+        Some((base, expected_price(base)?))
     };
     rows.iter()
         .map(|(&id, from)| {
@@ -229,6 +256,9 @@ fn effect(cards: &Cards, id: u32) -> String {
         }
     })
 }
+
+/// How many hints a card gives in a run, before its Hint Frequency; a rough figure.
+const HINTS_PER_RUN: f32 = 8.0;
 
 const NAME_WIDTH: f32 = 270.0;
 const FIGURE_WIDTH: f32 = 66.0;
@@ -549,7 +579,7 @@ impl Review {
                         let parts = format!("{base_cost} + {own}");
                         ui.label(egui::RichText::new(parts).size(11.5).weak());
                         let base = skills::name(&cards.skills, base);
-                        label.on_hover_text(format!("{base}: {base_cost}\nThis skill: {own}"));
+                        label.on_hover_text(format!("{base}: {base_cost} on average, as its hints may or may not come\nThis skill: {own}"));
                     });
                 },
             );
