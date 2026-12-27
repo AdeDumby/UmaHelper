@@ -24,6 +24,8 @@ const DIGITS: &[u8] = include_bytes!("../assets/fonts/Nunito-Bold-latin.ttf");
 const HEAVY: &[u8] = include_bytes!("../assets/fonts/Hind-Bold-latin.ttf");
 /// How much taller than the font's own shape letters are drawn.
 const TALL: f32 = 1.0;
+/// The game's lettering is narrower than Hind, so it is drawn this much taller.
+const TEXT_TALL: f32 = 1.1;
 
 type Color = [u8; 4];
 
@@ -46,6 +48,8 @@ struct Canvas {
     body: FontRef<'static>,
     heavy: FontRef<'static>,
     digits: FontRef<'static>,
+    /// How much taller than wide letters are drawn at the moment.
+    tall: f32,
 }
 
 fn mix(a: Color, b: Color, t: f32) -> Color {
@@ -72,6 +76,7 @@ impl Canvas {
             body: FontRef::try_from_slice(FONT).context("the font")?,
             heavy: FontRef::try_from_slice(HEAVY).context("the heavy font")?,
             digits: FontRef::try_from_slice(DIGITS).context("the digit font")?,
+            tall: TALL,
         })
     }
 
@@ -225,12 +230,13 @@ impl Canvas {
         let base = size * SCALE * height / em;
         PxScale {
             x: base,
-            y: base * TALL,
+            y: base * self.tall,
         }
     }
 
     /// Switches between the regular lettering and the heavier one.
     fn heavy(&mut self, on: bool) {
+        self.tall = TEXT_TALL;
         self.font = if on {
             self.heavy.clone()
         } else {
@@ -240,6 +246,7 @@ impl Canvas {
 
     /// Switches to the face used for the big numbers.
     fn digits(&mut self) {
+        self.tall = TALL;
         self.font = self.digits.clone();
     }
 
@@ -487,7 +494,15 @@ impl Sprites {
 impl Canvas {
     /// Lays a cut-out picture on the window with its top left corner at `x`, `y`.
     fn sprite(&mut self, image: &RgbaImage, x: f32, y: f32) {
-        for (px, py, pixel) in image.enumerate_pixels() {
+        self.sprite_rows(image, x, y, 0..image.height());
+    }
+
+    /// Only some rows of a picture, which stay where they would have been.
+    fn sprite_rows(&mut self, image: &RgbaImage, x: f32, y: f32, rows: std::ops::Range<u32>) {
+        for (px, py, pixel) in image
+            .enumerate_pixels()
+            .filter(|(_, py, _)| rows.contains(py))
+        {
             self.blend(
                 (x * SCALE) as i32 + px as i32,
                 (y * SCALE) as i32 + py as i32,
@@ -644,7 +659,10 @@ fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees) {
     }
 
     // The gold ring, and her in front of it with her ears sticking out above.
-    c.sprite(sp.get("ring"), 56.0, 84.0);
+    // Her ears go over the top of the ring and the foot of the ring goes over her.
+    let ring = sp.get("ring");
+    let half = (181.3 - 84.0) as u32;
+    c.sprite_rows(ring, 56.0, 84.0, 0..half);
     c.heavy(false);
     c.character(
         &umas.stand(uma.trainee),
@@ -653,6 +671,7 @@ fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees) {
         77.0,
         73.0,
     );
+    c.sprite_rows(ring, 56.0, 84.0, half..ring.height());
 
     c.heavy(true);
     if let Some(rating) = uma.rating {
@@ -662,22 +681,22 @@ fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees) {
         } else {
             medal(c, 303.0, 125.0, &label);
         }
-        c.halo_centered(303.0, 179.0, 17.5, BROWN, white, "Epithet");
+        c.halo_centered(303.0, 179.0, 20.0, BROWN, white, "Epithet");
     }
     if let Some(t) = umas.get(uma.trainee) {
-        c.halo_centered(527.0, 111.0, 21.5, BROWN, white, &t.title);
-        c.halo_centered(527.0, 148.0, 24.7, BROWN, white, &t.name);
+        c.halo_centered(527.0, 111.0, 24.0, BROWN, white, &t.title);
+        c.halo_centered(527.0, 148.0, 27.9, BROWN, white, &t.name);
     }
     c.heavy(false);
 
     if !uma.epithet.is_empty() {
         c.sprite(sp.get("ribbon"), 358.0, 186.0);
         c.heavy(true);
-        let w = c.glyph_width(&uma.epithet, 17.8);
+        let w = c.glyph_width(&uma.epithet, 20.5);
         c.halo_text(
             491.0 - w / 2.0,
             209.0,
-            17.8,
+            20.5,
             WHITE,
             [190, 110, 0, 255],
             &uma.epithet,
@@ -949,7 +968,7 @@ fn plate(
     let name = skill.map_or_else(|| format!("Skill {id}"), |s| s.name.clone());
     let (text, suffix) = split_mark(&name);
     let room = if unique { 205.0 } else { 235.0 };
-    let size = 20.0;
+    let size = 21.2;
     let (tx, middle) = (x + 66.0, y + 30.0);
     if c.glyph_width(text, size) > room {
         // Too long for one line: break after as many words as fit.
@@ -969,8 +988,8 @@ fn plate(
     }
     if let Some(level) = uma.levels.get(&id).filter(|_| unique) {
         let label = format!("Lvl {level}");
-        let w = c.glyph_width(&label, 20.0);
-        halo(c, x + 363.0 - 14.0 - w, middle, 20.0, &label);
+        let w = c.glyph_width(&label, 21.2);
+        halo(c, x + 363.0 - 14.0 - w, middle, 21.2, &label);
     }
 }
 
