@@ -12,7 +12,7 @@ use image::{
     imageops::{self, FilterType},
 };
 
-use crate::{art::Icon, ranks, skills::Skills, stable::StableUma, trainees::Trainees};
+use crate::{art::Icon, medals, ranks, skills::Skills, stable::StableUma, trainees::Trainees};
 
 /// Everything is laid out in the game window's own pixels, then drawn at `SCALE` times.
 const SCALE: f32 = 1.0;
@@ -389,81 +389,6 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect { x, y, w, h }
 }
 
-impl Canvas {
-    /// A filled shape, from corner points in design units.
-    fn polygon(&mut self, points: &[(f32, f32)], color: Color) {
-        let scaled: Vec<(f32, f32)> = points
-            .iter()
-            .map(|&(x, y)| (x * SCALE, y * SCALE))
-            .collect();
-        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for &(x, y) in &scaled {
-            x0 = x0.min(x);
-            y0 = y0.min(y);
-            x1 = x1.max(x);
-            y1 = y1.max(y);
-        }
-        const N: i32 = 3;
-        for py in y0.floor() as i32..=y1.ceil() as i32 {
-            for px in x0.floor() as i32..=x1.ceil() as i32 {
-                let mut hits = 0;
-                for sy in 0..N {
-                    for sx in 0..N {
-                        let fx = px as f32 + (sx as f32 + 0.5) / N as f32;
-                        let fy = py as f32 + (sy as f32 + 0.5) / N as f32;
-                        if contains(&scaled, fx, fy) {
-                            hits += 1;
-                        }
-                    }
-                }
-                if hits > 0 {
-                    self.blend(px, py, color, hits as f32 / (N * N) as f32);
-                }
-            }
-        }
-    }
-
-    /// White lettering with a dark edge in `edge`, left edge at `x`.
-    fn edged_text(
-        &mut self,
-        x: f32,
-        y: f32,
-        size: f32,
-        colors: (Color, Color),
-        width: f32,
-        text: &str,
-    ) {
-        self.heavy(true);
-        for step in 0..12 {
-            let a = step as f32 / 12.0 * std::f32::consts::TAU;
-            self.text(
-                x + a.cos() * width,
-                y + a.sin() * width,
-                size,
-                colors.1,
-                text,
-            );
-        }
-        self.text(x, y, size, colors.0, text);
-        self.heavy(false);
-    }
-}
-
-/// Whether a point is inside a shape (even-odd rule).
-fn contains(points: &[(f32, f32)], x: f32, y: f32) -> bool {
-    let mut inside = false;
-    let mut j = points.len() - 1;
-    for i in 0..points.len() {
-        let (xi, yi) = points[i];
-        let (xj, yj) = points[j];
-        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
 /// The game's own window, in the pixels of the screenshots it was measured on.
 const PANEL_W: f32 = 792.0;
 const LIST_TOP: f32 = 628.0;
@@ -603,68 +528,18 @@ impl Canvas {
     }
 }
 
-fn medal(c: &mut Canvas, cx: f32, cy: f32, label: &str) {
-    c.circle(cx, cy, 43.0, [212, 200, 240, 255]);
-    c.circle(cx, cy, 39.0, [250, 246, 255, 255]);
-    c.round(
-        rect(cx - 36.0, cy - 36.0, 72.0, 72.0),
-        36.0,
-        [150, 120, 232, 255],
-        [96, 170, 240, 255],
-    );
-    c.outline(
-        rect(cx - 30.0, cy - 30.0, 60.0, 60.0),
-        30.0,
-        1.5,
-        [220, 210, 255, 200],
-    );
-    let letters: String = label.chars().filter(|c| c.is_alphabetic()).collect();
-    let sup: String = label.chars().filter(|c| !c.is_alphabetic()).collect();
-    let size = 50.0;
-    let width = c.glyph_width(&letters, size);
-    let x = cx - width / 2.0 - 2.0;
-    c.edged_text(
-        x,
-        cy - 3.0,
-        size,
-        (WHITE, [82, 44, 150, 255]),
-        2.2,
-        &letters,
-    );
-    if !sup.is_empty() {
-        c.edged_text(
-            x + width - 8.0,
-            cy - 29.0,
-            25.0,
-            (WHITE, [82, 44, 150, 255]),
-            1.6,
-            &sup,
-        );
+/// The big medal for a rank, cut from the game's sheet of them and shrunk to the window's size.
+fn rank_medal(art: &Path, rank: usize) -> Option<RgbaImage> {
+    let sheet = image::open(art.join("rank_medals.png")).ok()?.into_rgba8();
+    let (x, y, w, h) = medals::medal_rect(rank)?;
+    if x + w > sheet.width() || y + h > sheet.height() {
+        return None;
     }
-    // The RANK ribbon with notched ends.
-    let (l, r, t, b) = (cx - 41.0, cx + 41.0, cy + 20.0, cy + 39.0);
-    c.polygon(
-        &[
-            (l, t),
-            (r, t),
-            (r - 4.0, (t + b) / 2.0),
-            (r, b),
-            (l, b),
-            (l + 4.0, (t + b) / 2.0),
-        ],
-        [78, 48, 138, 255],
-    );
-    c.edged_text(
-        cx - c.glyph_width("RANK", 16.5) / 2.0,
-        (t + b) / 2.0 + 0.5,
-        16.5,
-        (WHITE, [180, 150, 235, 255]),
-        0.5,
-        "RANK",
-    );
+    let cut = imageops::crop_imm(&sheet, x, y, w, h).to_image();
+    Some(imageops::resize(&cut, 100, 102, FilterType::Lanczos3))
 }
 
-fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees) {
+fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees, art: &Path) {
     c.sprite(sp.get("bg"), 0.0, 68.0);
     c.sprite(sp.get("carrot"), 16.0, 78.0);
 
@@ -705,11 +580,10 @@ fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees) {
 
     c.heavy(true);
     if let Some(rating) = uma.rating {
-        let label = ranks::rating_label(rating);
-        if label == "UG1" {
+        if let Some(medal) = rank_medal(art, ranks::rating_rank(rating)) {
+            c.sprite(&medal, 252.0, 70.0);
+        } else if ranks::rating_label(rating) == "UG1" {
             c.sprite(sp.get("medal"), 252.0, 74.0);
-        } else {
-            medal(c, 303.0, 125.0, &label);
         }
         c.halo_centered(303.0, 179.0, 20.0, BROWN, white, "Epithet");
     }
@@ -1011,7 +885,7 @@ pub fn render(uma: &StableUma, umas: &Trainees, skills: &Skills, art: &Path) -> 
         12.0,
         [250, 251, 250, 255],
     );
-    profile(&mut c, &sp, uma, umas);
+    profile(&mut c, &sp, uma, umas, art);
     c.sprite(sp.get("title"), 0.0, 0.0);
     stats(&mut c, &sp, uma, art);
     aptitudes(&mut c, &sp, uma, art);

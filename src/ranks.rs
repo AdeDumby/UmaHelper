@@ -79,12 +79,27 @@ pub fn use_rating_starts(starts: Vec<u32>) {
 
 /// The name of the rank a whole Uma's rating has, such as "A+" or "UG1".
 pub fn rating_label(rating: u32) -> String {
-    label(rating_rank(rating))
+    rank_name(rating_rank(rating))
+}
+
+/// The name of a medal, counting from G as 0: past US9 come the Legend ranks, LG to LS24,
+/// with twenty-five to a letter.
+fn rank_name(rank: usize) -> String {
+    if rank < 98 {
+        return label(rank as u8);
+    }
+    let (group, step) = ((rank - 98) / 25, (rank - 98) % 25);
+    let number = if step > 0 {
+        step.to_string()
+    } else {
+        String::new()
+    };
+    format!("L{}{number}", LETTERS[group.min(7)])
 }
 
 /// The picture for a whole Uma's rating: the same lettering as a stat's, 0 to
-/// 17 for G to SS+, then UG 18, UG1 19 and on. Ranks past US9 have no name here yet.
-pub fn rating_rank(rating: u32) -> u8 {
+/// 17 for G to SS+, then UG 18, UG1 19 and on. Past US9 come the Legend ranks, up to 297.
+pub fn rating_rank(rating: u32) -> usize {
     let live = GAME_STARTS.lock().map(|l| l.clone()).unwrap_or_default();
     let starts: &[u32] = if live.len() >= RATING_STARTS.len() {
         &live
@@ -95,7 +110,7 @@ pub fn rating_rank(rating: u32) -> u8 {
         .iter()
         .rposition(|&s| rating >= s)
         .unwrap_or(0)
-        .min(97) as u8
+        .min(crate::medals::COUNT - 1)
 }
 
 #[cfg(test)]
@@ -105,8 +120,10 @@ mod tests {
     #[test]
     fn ratings_have_ranks() {
         assert_eq!(rating_rank(20007), 19);
-        assert_eq!(label(rating_rank(19600)), "UG");
-        assert_eq!(label(rating_rank(10000)), "A");
+        assert_eq!(rank_name(rating_rank(19600)), "UG");
+        assert_eq!(rank_name(rating_rank(10000)), "A");
+        assert_eq!(rank_name(98), "LG");
+        assert_eq!(rank_name(98 + 25 + 3), "LF3");
         assert_eq!(rating_rank(0), 0);
     }
 

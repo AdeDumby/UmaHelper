@@ -19,6 +19,7 @@ mod eas;
 mod events;
 mod filter;
 mod layouts;
+mod medals;
 mod pick;
 mod race;
 mod races_page;

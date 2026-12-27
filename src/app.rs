@@ -142,6 +142,12 @@ fn wanted(data: &Data) -> Vec<Wanted> {
     let stands = umas
         .released()
         .map(|t| (trainees::stand_url(t.id), umas.stand(t.id)));
+    // The game's sheet of rank medals.
+    let medals = std::iter::once((
+        "https://raw.githubusercontent.com/daftuyda/UmaTools/main/public/assets/Rank_tex.png"
+            .to_owned(),
+        cards.art_dir().join("rank_medals.png"),
+    ));
     let pictures = cards
         .released()
         .map(|c| (cards::picture_url(c.id), cards.picture(c.id)));
@@ -153,6 +159,7 @@ fn wanted(data: &Data) -> Vec<Wanted> {
         .chain(skill_icons)
         .chain(portraits)
         .chain(stands)
+        .chain(medals)
         .chain(pictures)
         .collect()
 }
