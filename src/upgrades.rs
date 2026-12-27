@@ -214,28 +214,30 @@ fn grouped(n: u32) -> String {
     out
 }
 
-/// The costs in a row, each an icon with its amount, or its name where the
-/// wiki has no icon for it.
+/// The costs one to a line: its icon with some room round it, then its name, then how many.
 pub fn show(ui: &mut egui::Ui, art: &mut Art, art_dir: &Path, upgrades: &Upgrades, costs: &[Cost]) {
-    ui.horizontal_wrapped(|ui| {
-        for &(item, count) in costs {
-            let icon = Icon::Item(item);
-            let name = upgrades.names.get(&item).map_or("?", String::as_str);
-            let texture = icon
-                .exists()
-                .then(|| art.get(ui.ctx(), art_dir.to_owned(), icon))
-                .flatten();
-            let text = grouped(count);
-            let response = if let Some(texture) = texture {
-                ui.add(egui::Image::new(&texture).fit_to_exact_size(egui::vec2(24.0, 24.0)));
-                ui.label(text)
+    for &(item, count) in costs {
+        let icon = Icon::Item(item);
+        let name = upgrades.names.get(&item).map_or("?", String::as_str);
+        let texture = icon
+            .exists()
+            .then(|| art.get(ui.ctx(), art_dir.to_owned(), icon))
+            .flatten();
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            let size = egui::vec2(32.0, 32.0);
+            if let Some(texture) = texture {
+                ui.add(egui::Image::new(&texture).fit_to_exact_size(size));
             } else {
-                ui.label(format!("{name} {text}"))
-            };
-            response.on_hover_text(name);
+                ui.add_space(size.x);
+            }
             ui.add_space(6.0);
-        }
-    });
+            ui.label(name);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.strong(grouped(count));
+            });
+        });
+    }
 }
 
 #[cfg(test)]
