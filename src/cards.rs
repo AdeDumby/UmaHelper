@@ -185,6 +185,12 @@ pub fn default_database() -> Option<PathBuf> {
 
 fn read_database(path: &Path) -> Result<Vec<Card>> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    // The rating ranks are the game's own, whatever version it is on.
+    if let Ok(mut ranks) = db.prepare("select min_value from single_mode_rank order by id")
+        && let Ok(rows) = ranks.query_map([], |r| r.get::<_, u32>(0))
+    {
+        crate::ranks::use_rating_starts(rows.flatten().collect());
+    }
     // In `text_data`, category 76 is a card's title and 77 its character.
     let mut query = db.prepare(
         "select s.id, s.rarity, s.support_card_type, s.command_id, s.start_date,

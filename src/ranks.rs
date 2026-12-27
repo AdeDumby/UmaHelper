@@ -54,12 +54,28 @@ fn label(picture: u8) -> String {
     format!("{letter}{}", if plus { "+" } else { "" })
 }
 
-/// Where each rank of a whole Uma's rating begins, from G to UG9 and UF
-/// (from fan sites; ranks past UF aren't listed).
-const RATING_STARTS: [u32; 29] = [
+/// Where each rank of a whole Uma's rating begins, from G to US9, as an older game version
+/// had them. The game's own table, read from its database, replaces these when there is one.
+const RATING_STARTS: [u32; 98] = [
     0, 300, 600, 900, 1300, 1800, 2300, 2900, 3500, 4900, 6500, 8200, 10000, 12100, 14500, 15900,
     17500, 19200, 19600, 20000, 20400, 20800, 21200, 21600, 22100, 22500, 23000, 23400, 23900,
+    24300, 24800, 25300, 25800, 26300, 26800, 27300, 27800, 28300, 28800, 29400, 29900, 30400,
+    31000, 31500, 32100, 32700, 33200, 33800, 34400, 35000, 35600, 36200, 36800, 37500, 38100,
+    38700, 39400, 40000, 40700, 41300, 42000, 42700, 43400, 44000, 44700, 45400, 46200, 46900,
+    47600, 48300, 49000, 49800, 50500, 51300, 52000, 52800, 53600, 54400, 55200, 55900, 56700,
+    57500, 58400, 59200, 60000, 60800, 61700, 62500, 63400, 64200, 65100, 66000, 66800, 67700,
+    68600, 69500, 70400, 71400,
 ];
+
+/// The thresholds read from the game's `single_mode_rank` table.
+static GAME_STARTS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// Uses the game's own rating thresholds, given in order from G.
+pub fn use_rating_starts(starts: Vec<u32>) {
+    if let Ok(mut live) = GAME_STARTS.lock() {
+        *live = starts;
+    }
+}
 
 /// The name of the rank a whole Uma's rating has, such as "A+" or "UG1".
 pub fn rating_label(rating: u32) -> String {
@@ -67,12 +83,19 @@ pub fn rating_label(rating: u32) -> String {
 }
 
 /// The picture for a whole Uma's rating: the same lettering as a stat's, 0 to
-/// 17 for G to SS+, then UG 18, UG1 19 and on.
+/// 17 for G to SS+, then UG 18, UG1 19 and on. Ranks past US9 have no name here yet.
 pub fn rating_rank(rating: u32) -> u8 {
-    RATING_STARTS
+    let live = GAME_STARTS.lock().map(|l| l.clone()).unwrap_or_default();
+    let starts: &[u32] = if live.len() >= RATING_STARTS.len() {
+        &live
+    } else {
+        &RATING_STARTS
+    };
+    starts
         .iter()
         .rposition(|&s| rating >= s)
-        .unwrap_or(0) as u8
+        .unwrap_or(0)
+        .min(97) as u8
 }
 
 #[cfg(test)]
