@@ -49,6 +49,12 @@ pub struct StableUma {
     /// File names, in the stable's screenshot folder.
     pub shots: Vec<String>,
     pub note: String,
+    /// The rating the game gives her, as the details window shows it.
+    #[serde(default)]
+    pub rating: Option<u32>,
+    /// The title she carries, such as "Miss Perfect".
+    #[serde(default)]
+    pub epithet: String,
 }
 
 impl StableUma {

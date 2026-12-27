@@ -54,9 +54,38 @@ fn label(picture: u8) -> String {
     format!("{letter}{}", if plus { "+" } else { "" })
 }
 
+/// Where each rank of a whole Uma's rating begins, from G to UG9 and UF
+/// (from fan sites; ranks past UF aren't listed).
+const RATING_STARTS: [u32; 29] = [
+    0, 300, 600, 900, 1300, 1800, 2300, 2900, 3500, 4900, 6500, 8200, 10000, 12100, 14500, 15900,
+    17500, 19200, 19600, 20000, 20400, 20800, 21200, 21600, 22100, 22500, 23000, 23400, 23900,
+];
+
+/// The name of the rank a whole Uma's rating has, such as "A+" or "UG1".
+pub fn rating_label(rating: u32) -> String {
+    label(rating_rank(rating))
+}
+
+/// The picture for a whole Uma's rating: the same lettering as a stat's, 0 to
+/// 17 for G to SS+, then UG 18, UG1 19 and on.
+pub fn rating_rank(rating: u32) -> u8 {
+    RATING_STARTS
+        .iter()
+        .rposition(|&s| rating >= s)
+        .unwrap_or(0) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ratings_have_ranks() {
+        assert_eq!(rating_rank(20007), 19);
+        assert_eq!(label(rating_rank(19600)), "UG");
+        assert_eq!(label(rating_rank(10000)), "A");
+        assert_eq!(rating_rank(0), 0);
+    }
 
     #[test]
     fn values_have_the_letters_the_game_shows() {

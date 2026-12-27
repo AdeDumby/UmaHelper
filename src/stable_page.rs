@@ -464,6 +464,23 @@ impl StablePage {
             }
         }
         ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Rating");
+            let mut rating = edited.rating.unwrap_or(0);
+            if ui
+                .add(
+                    egui::DragValue::new(&mut rating)
+                        .range(0..=99_999)
+                        .speed(20),
+                )
+                .changed()
+            {
+                edited.rating = (rating > 0).then_some(rating);
+            }
+            ui.label("Epithet");
+            ui.add(egui::TextEdit::singleline(&mut edited.epithet).desired_width(150.0));
+        });
+        ui.separator();
         ui.label("Note");
         ui.add(
             egui::TextEdit::multiline(&mut edited.note)
