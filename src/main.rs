@@ -13,6 +13,7 @@ mod course;
 mod deck;
 mod deck_page;
 mod deck_review;
+mod details_sheet;
 mod download;
 mod eas;
 mod events;

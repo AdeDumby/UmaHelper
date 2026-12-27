@@ -354,7 +354,7 @@ impl StablePage {
                 egui::ScrollArea::vertical()
                     .id_salt("stable_col_1")
                     .show(first, |ui| {
-                        self.part_uma(ui, &mut edited, umas, art_dir, id)
+                        self.part_uma(ui, &mut edited, umas, skills, art_dir, id)
                     });
                 egui::ScrollArea::vertical()
                     .id_salt("stable_col_2")
@@ -368,7 +368,7 @@ impl StablePage {
                     });
             });
         } else {
-            self.part_uma(ui, &mut edited, umas, art_dir, id);
+            self.part_uma(ui, &mut edited, umas, skills, art_dir, id);
             ui.separator();
             self.spark_editor(ui, &mut edited, umas, skills);
             ui.separator();
@@ -379,12 +379,38 @@ impl StablePage {
         }
     }
 
+    /// Draws her details window; saved in the "exports" folder, or put on the
+    /// clipboard.
+    fn details_picture(
+        &self,
+        uma: &StableUma,
+        umas: &Trainees,
+        skills: &Skills,
+        art_dir: &Path,
+        clipboard: bool,
+    ) -> anyhow::Result<String> {
+        if clipboard {
+            let image = crate::details_sheet::render(uma, umas, skills, art_dir)?;
+            let (width, height) = (image.width() as usize, image.height() as usize);
+            arboard::Clipboard::new()?.set_image(arboard::ImageData {
+                width,
+                height,
+                bytes: image.into_raw().into(),
+            })?;
+            return Ok("Her details window is on the clipboard.".to_owned());
+        }
+        let folder = art_dir.parent().unwrap_or(art_dir).join("exports");
+        let path = crate::details_sheet::save(uma, umas, skills, art_dir, &folder)?;
+        Ok(format!("Saved {}", path.display()))
+    }
+
     /// The Uma herself: picture, tags, stats, aptitudes and her note.
     fn part_uma(
         &mut self,
         ui: &mut egui::Ui,
         edited: &mut StableUma,
         umas: &Trainees,
+        skills: &Skills,
         art_dir: &Path,
         id: u64,
     ) {
@@ -402,6 +428,17 @@ impl StablePage {
             ui.heading(name);
         });
         self.screenshots(ui, edited);
+        ui.horizontal(|ui| {
+            let make = ui.button("Make details screenshot");
+            let copy = ui.button("Copy it");
+            if make.clicked() || copy.clicked() {
+                self.status =
+                    match self.details_picture(edited, umas, skills, art_dir, copy.clicked()) {
+                        Ok(done) => done,
+                        Err(e) => format!("Couldn't make it: {e:#}"),
+                    };
+            }
+        });
         ui.separator();
         self.tags(ui, edited);
         ui.separator();
