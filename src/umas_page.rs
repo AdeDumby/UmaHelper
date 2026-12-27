@@ -202,7 +202,7 @@ impl UmasPage {
             .resizable(false)
             .show(ui, |ui| {
                 let Some(trainee) = self.selected.and_then(|id| umas.get(id)).cloned() else {
-                    ui.label("Click an Uma to see her here.");
+                    self.everything_needed(ui, umas, art_dir, upgrades);
                     return;
                 };
                 ui.vertical_centered(|ui| {
@@ -266,6 +266,57 @@ impl UmasPage {
                 }
                 uma_skills(ui, skills, &trainee, uma);
             });
+    }
+
+    /// With nobody picked: all it takes to bring every Uma owned to potential 5.
+    fn everything_needed(
+        &mut self,
+        ui: &mut egui::Ui,
+        umas: &Trainees,
+        art_dir: &Path,
+        upgrades: &Upgrades,
+    ) {
+        let (mut next, mut all) = (Vec::new(), Vec::new());
+        let (mut owned, mut climbing, mut unknown) = (0, 0, 0);
+        for (id, uma) in umas.mine.iter().filter(|(_, u)| u.owned) {
+            owned += 1;
+            let Some(level) = uma.potential else {
+                unknown += 1;
+                continue;
+            };
+            if level >= 5 {
+                continue;
+            }
+            if let Some((step, rest)) = upgrades.potential_needs(*id, level) {
+                climbing += 1;
+                upgrades::merge(&mut next, &step);
+                upgrades::merge(&mut all, &rest);
+            }
+        }
+        ui.strong("Click an Uma to see her here.");
+        ui.separator();
+        ui.strong("Raising every Uma you have to potential 5");
+        if owned == 0 {
+            ui.label("You don't have any Uma yet.");
+            return;
+        }
+        ui.label(format!(
+            "{climbing} of your {owned} Umas still have a way to go."
+        ));
+        if unknown > 0 {
+            ui.label(format!(
+                "{unknown} have no potential set, and are left out."
+            ));
+        }
+        if all.is_empty() {
+            return;
+        }
+        ui.add_space(4.0);
+        ui.strong("For one step each");
+        upgrades::show(ui, &mut self.art, art_dir, upgrades, &next);
+        ui.add_space(4.0);
+        ui.strong("For all of it");
+        upgrades::show(ui, &mut self.art, art_dir, upgrades, &all);
     }
 
     /// Loaded when first shown.

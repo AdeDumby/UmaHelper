@@ -52,6 +52,14 @@ fn add(into: &mut Vec<Cost>, item: u32, count: u32) {
     }
 }
 
+/// Adds up costs, keeping one entry for each kind of thing, in item order.
+pub fn merge(into: &mut Vec<Cost>, from: &[Cost]) {
+    for &(item, count) in from {
+        add(into, item, count);
+    }
+    into.sort_by_key(|c| c.0);
+}
+
 impl Upgrades {
     /// Reads the file kept before, or else the game's database.
     pub fn open(dir: &Path, database: Option<&Path>) -> Self {
