@@ -16,6 +16,7 @@ use crate::{
     deck::{
         self, Build, Deck, Library, RACE_BONUS_TARGET, Refused, SAVED_PER_UMA, SavedDeck, Suits,
     },
+    deck_review::Review,
     pick::Pick,
     race,
     scroll::LeftScroll,
@@ -124,8 +125,18 @@ impl Listed<'_> {
     }
 }
 
+/// Putting a deck together, or looking over the saved ones.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum View {
+    #[default]
+    Viewer,
+    Reviewer,
+}
+
 #[derive(Default)]
 pub struct DeckPage {
+    view: View,
+    review: Review,
     file: PathBuf,
     deck: Deck,
     library_file: PathBuf,
@@ -184,8 +195,15 @@ impl DeckPage {
         if let Some(trainee) = self.deck.trainee.and_then(|id| umas.get(id)) {
             self.deck.leave_out(cards, trainee.character());
         }
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.view, View::Viewer, "Deck viewer");
+            ui.selectable_value(&mut self.view, View::Reviewer, "Deck reviewer");
+        });
+        if self.view == View::Reviewer {
+            self.review.show(ui, &self.library, cards, umas);
+            return;
+        }
         self.panel(ui, cards, umas, textures);
-        ui.heading("Deck builder");
         self.race(ui, umas);
         self.filters(ui, cards);
         if !self.status.is_empty() {
@@ -762,14 +780,19 @@ impl DeckPage {
 }
 
 /// The race a deck is for, in a few words.
-fn race_label(build: Build) -> String {
+/// A race's name if the deck is for one, then its surface, distance and style.
+pub(crate) fn race_label(build: Build) -> String {
     let parts = [build.track, build.distance, build.style];
     let named: Vec<&str> = GROUPS
         .iter()
         .zip(parts)
         .filter_map(|((_, names), part)| names.get(part?).copied())
         .collect();
-    named.join(", ")
+    let named = named.join(", ");
+    match build.event.and_then(race::find) {
+        Some(race) => format!("{} · {named}", race.name),
+        None => named,
+    }
 }
 
 fn empty_slot(ui: &mut egui::Ui, width: f32) {

@@ -350,6 +350,15 @@ impl Library {
         true
     }
 
+    /// Every saved deck with who it is for and its number in her list.
+    pub fn all(&self) -> impl Iterator<Item = (u32, usize, &SavedDeck)> {
+        self.0.iter().flat_map(|(&trainee, list)| {
+            list.iter()
+                .enumerate()
+                .map(move |(index, deck)| (trainee, index, deck))
+        })
+    }
+
     pub fn get_mut(&mut self, trainee: u32, index: usize) -> Option<&mut SavedDeck> {
         self.0.get_mut(&trainee)?.get_mut(index)
     }
