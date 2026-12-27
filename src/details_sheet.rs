@@ -7,7 +7,10 @@ use std::path::Path;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use anyhow::{Context, Result};
-use image::{DynamicImage, Rgba, RgbaImage, imageops::FilterType};
+use image::{
+    DynamicImage, Rgba, RgbaImage,
+    imageops::{self, FilterType},
+};
 
 use crate::{art::Icon, ranks, skills::Skills, stable::StableUma, trainees::Trainees};
 
@@ -15,10 +18,10 @@ use crate::{art::Icon, ranks, skills::Skills, stable::StableUma, trainees::Train
 const SCALE: f32 = 1.0;
 /// Room beside the window for the arrows that stick out of it.
 const MARGIN: i32 = 14;
-const FONT: &[u8] = include_bytes!("../assets/fonts/MPLUSRounded1c-Bold-latin.ttf");
-const HEAVY: &[u8] = include_bytes!("../assets/fonts/MPLUSRounded1c-ExtraBold-latin.ttf");
-/// The game's lettering is narrower than the stand-in font, so letters are drawn this much taller.
-const TALL: f32 = 1.1;
+const FONT: &[u8] = include_bytes!("../assets/fonts/Nunito-Bold-latin.ttf");
+const HEAVY: &[u8] = include_bytes!("../assets/fonts/Nunito-ExtraBold-latin.ttf");
+/// How much taller than the font's own shape letters are drawn.
+const TALL: f32 = 1.0;
 
 type Color = [u8; 4];
 
@@ -485,6 +488,45 @@ impl Canvas {
         }
     }
 
+    /// Her picture without its frame and backdrop, fitted so her head fills the ring
+    /// round `centre` (radius `radius`) and her ears reach up to `top`. Below the ring's
+    /// middle she is cut off by its edge; above it she may stick out.
+    fn character(&mut self, path: &Path, centre: (f32, f32), radius: f32, top: f32) {
+        let Ok(icon) = image::open(path) else {
+            return;
+        };
+        let cut = cut_out(&icon.into_rgba8());
+        let Some((x0, y0, x1, y1)) = visible_box(&cut) else {
+            return;
+        };
+        let (bw, bh) = ((x1 - x0 + 1) as f32, (y1 - y0 + 1) as f32);
+        let scale = (centre.1 + radius - top) / bh;
+        let size = ((bw * scale).max(1.0) as u32, (bh * scale).max(1.0) as u32);
+        let part = imageops::crop_imm(&cut, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image();
+        let fitted = imageops::resize(&part, size.0, size.1, FilterType::Lanczos3);
+        let left = centre.0 - size.0 as f32 / 2.0;
+        for (px, py, pixel) in fitted.enumerate_pixels() {
+            let (x, y) = (left + px as f32 + 0.5, top + py as f32 + 0.5);
+            let d = ((x - centre.0).powi(2) + (y - centre.1).powi(2)).sqrt();
+            let in_ring = (radius + 0.5 - d).clamp(0.0, 1.0);
+            // Above the ring's upper rim she may stick out freely.
+            let free = if y < centre.1 - radius * 0.55 {
+                1.0
+            } else {
+                0.0
+            };
+            let keep = in_ring.max(free);
+            if keep > 0.0 {
+                self.blend(
+                    (left + px as f32) as i32 * SCALE as i32,
+                    (top + py as f32) as i32 * SCALE as i32,
+                    pixel.0,
+                    keep,
+                );
+            }
+        }
+    }
+
     /// Lettering with a coloured edge round it, middle at `cx`.
     fn halo_centered(&mut self, cx: f32, y: f32, size: f32, color: Color, halo: Color, text: &str) {
         let width = self.glyph_width(text, size);
@@ -571,18 +613,22 @@ fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees) {
         let pill = rect(72.0, 261.0, 162.0, 30.0);
         c.flat(rect(71.0, 260.0, 164.0, 32.0), 16.0, [236, 231, 224, 150]);
         c.round(pill, 15.0, [255, 254, 252, 235], [246, 243, 238, 235]);
-        c.halo_centered(153.0, 275.0, 21.5, BROWN, white, &group_digits(rating));
+        let score = group_digits(rating);
+        let w = c.glyph_width(&score, 23.0);
+        c.shaded(
+            153.0 - w / 2.0,
+            276.0,
+            23.0,
+            1.0,
+            ([190, 116, 60, 255], [128, 70, 28, 255]),
+            &score,
+        );
     }
 
-    // Her picture inside the gold ring.
-    c.heavy(false);
-    c.cropped(
-        &umas.picture(uma.trainee),
-        rect(151.4 - 78.0, 181.3 - 78.0, 156.0, 156.0),
-        true,
-        0.1,
-    );
+    // The gold ring, and her in front of it with her ears sticking out above.
     c.sprite(sp.get("ring"), 56.0, 84.0);
+    c.heavy(false);
+    c.character(&umas.picture(uma.trainee), (151.4, 181.3), 77.0, 86.0);
 
     c.heavy(true);
     if let Some(rating) = uma.rating {
@@ -617,6 +663,70 @@ fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees) {
     c.sprite(sp.get("change"), 636.0, 176.0);
     c.sprite(sp.get("share"), 706.0, 84.0);
     c.sprite(sp.get("pencil"), 720.0, 240.0);
+}
+
+/// Takes the frame and the backdrop off her icon: whatever is white or pale blue and
+/// reaches the edge of the picture through other such pixels goes see-through.
+fn cut_out(icon: &RgbaImage) -> RgbaImage {
+    let (w, h) = icon.dimensions();
+    let backdrop = |p: &Rgba<u8>| {
+        let [r, g, b, a] = p.0.map(i32::from);
+        let (lo, hi) = (r.min(g).min(b), r.max(g).max(b));
+        a < 40
+            || (hi - lo <= 22 && lo >= 205)
+            || (b > r + 8 && b >= g && hi >= 185 && hi - lo <= 75)
+    };
+    let mut gone = vec![false; (w * h) as usize];
+    let mut queue = Vec::new();
+    for x in 0..w {
+        queue.extend([(x, 0), (x, h - 1)]);
+    }
+    for y in 0..h {
+        queue.extend([(0, y), (w - 1, y)]);
+    }
+    while let Some((x, y)) = queue.pop() {
+        let i = (y * w + x) as usize;
+        if gone[i] || !backdrop(icon.get_pixel(x, y)) {
+            continue;
+        }
+        gone[i] = true;
+        if x > 0 {
+            queue.push((x - 1, y));
+        }
+        if y > 0 {
+            queue.push((x, y - 1));
+        }
+        if x + 1 < w {
+            queue.push((x + 1, y));
+        }
+        if y + 1 < h {
+            queue.push((x, y + 1));
+        }
+    }
+    let kept = gone.iter().filter(|g| !**g).count();
+    let mut out = icon.clone();
+    // If that took nearly everything or nearly nothing, the backdrop wasn't what was expected.
+    if kept * 10 < (w * h) as usize || kept * 10 > (w * h) as usize * 9 {
+        return out;
+    }
+    for (x, y, p) in out.enumerate_pixels_mut() {
+        if gone[(y * w + x) as usize] {
+            p.0[3] = 0;
+        }
+    }
+    out
+}
+
+/// The corners of the part of a picture that isn't see-through.
+fn visible_box(image: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
+    let mut found: Option<(u32, u32, u32, u32)> = None;
+    for (x, y, p) in image.enumerate_pixels() {
+        if p.0[3] > 40 {
+            let b = found.get_or_insert((x, y, x, y));
+            *b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+        }
+    }
+    found
 }
 
 /// A line of some thickness through points.
@@ -679,12 +789,12 @@ fn stats(c: &mut Canvas, sp: &Sprites, uma: &StableUma, art: &Path) {
             false,
         );
         let number = uma.stats[n].to_string();
-        let w = c.glyph_width(&number, 27.5);
+        let w = c.glyph_width(&number, 28.5);
         c.shaded(
             x + 100.0 - w / 2.0,
             STATS_TOP + 60.0,
-            27.5,
-            0.99,
+            28.5,
+            1.0,
             ([184, 112, 58, 255], [129, 70, 27, 255]),
             &number,
         );
@@ -741,7 +851,7 @@ fn plate(
     let name = skill.map_or_else(|| format!("Skill {id}"), |s| s.name.clone());
     let (text, suffix) = split_mark(&name);
     let room = if unique { 205.0 } else { 235.0 };
-    let size = 18.0;
+    let size = 20.0;
     let (tx, middle) = (x + 66.0, y + 30.0);
     if c.glyph_width(text, size) > room {
         // Too long for one line: break after as many words as fit.
@@ -761,8 +871,8 @@ fn plate(
     }
     if let Some(level) = uma.levels.get(&id).filter(|_| unique) {
         let label = format!("Lvl {level}");
-        let w = c.glyph_width(&label, 18.0);
-        halo(c, x + 363.0 - 14.0 - w, middle, 18.0, &label);
+        let w = c.glyph_width(&label, 20.0);
+        halo(c, x + 363.0 - 14.0 - w, middle, 20.0, &label);
     }
 }
 
