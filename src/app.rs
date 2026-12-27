@@ -139,6 +139,9 @@ fn wanted(data: &Data) -> Vec<Wanted> {
     let portraits = umas
         .released()
         .map(|t| (trainees::picture_url(t.id), umas.picture(t.id)));
+    let stands = umas
+        .released()
+        .map(|t| (trainees::stand_url(t.id), umas.stand(t.id)));
     let pictures = cards
         .released()
         .map(|c| (cards::picture_url(c.id), cards.picture(c.id)));
@@ -149,6 +152,7 @@ fn wanted(data: &Data) -> Vec<Wanted> {
     icons
         .chain(skill_icons)
         .chain(portraits)
+        .chain(stands)
         .chain(pictures)
         .collect()
 }

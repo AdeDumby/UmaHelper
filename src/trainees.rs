@@ -155,6 +155,11 @@ impl Trainees {
         self.dir.join("umas").join(format!("{id}.png"))
     }
 
+    /// Her standing art, which has no background.
+    pub fn stand(&self, id: u32) -> PathBuf {
+        self.dir.join("umas").join(format!("{id}_stand.png"))
+    }
+
     /// Faces to compare with, from the portraits downloaded so far.
     pub fn matcher(&self) -> Matcher {
         let faces = self
@@ -172,6 +177,14 @@ pub fn picture_url(id: u32) -> String {
     format!(
         "https://umamusu.wiki/w/thumb.php?f=Game_Playable_Icon_{id}.png&width={}",
         PORTRAIT.0
+    )
+}
+
+/// Her standing art: a 512 pixel square with a see-through background.
+pub fn stand_url(id: u32) -> String {
+    format!(
+        "https://umamusu.wiki/w/thumb.php?f=Game_Asset_chara_stand_{}_{id}.png&width=512",
+        id / 100
     )
 }
 

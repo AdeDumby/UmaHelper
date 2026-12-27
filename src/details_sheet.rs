@@ -19,6 +19,8 @@ const SCALE: f32 = 1.0;
 /// Room beside the window for the arrows that stick out of it.
 const MARGIN: i32 = 14;
 const FONT: &[u8] = include_bytes!("../assets/fonts/Hind-SemiBold-latin.ttf");
+/// The digits keep this face; it matches the game's numbers.
+const DIGITS: &[u8] = include_bytes!("../assets/fonts/Nunito-Bold-latin.ttf");
 const HEAVY: &[u8] = include_bytes!("../assets/fonts/Hind-Bold-latin.ttf");
 /// How much taller than the font's own shape letters are drawn.
 const TALL: f32 = 1.0;
@@ -43,6 +45,7 @@ struct Canvas {
     font: FontRef<'static>,
     body: FontRef<'static>,
     heavy: FontRef<'static>,
+    digits: FontRef<'static>,
 }
 
 fn mix(a: Color, b: Color, t: f32) -> Color {
@@ -68,6 +71,7 @@ impl Canvas {
             font: FontRef::try_from_slice(FONT).context("the font")?,
             body: FontRef::try_from_slice(FONT).context("the font")?,
             heavy: FontRef::try_from_slice(HEAVY).context("the heavy font")?,
+            digits: FontRef::try_from_slice(DIGITS).context("the digit font")?,
         })
     }
 
@@ -232,6 +236,11 @@ impl Canvas {
         } else {
             self.body.clone()
         };
+    }
+
+    /// Switches to the face used for the big numbers.
+    fn digits(&mut self) {
+        self.font = self.digits.clone();
     }
 
     fn glyph_width(&self, text: &str, size: f32) -> f32 {
@@ -488,38 +497,44 @@ impl Canvas {
         }
     }
 
-    /// Her picture without its frame and backdrop, fitted so her head fills the ring
-    /// round `centre` (radius `radius`) and her ears reach up to `top`. Below the ring's
-    /// middle she is cut off by its edge; above it she may stick out.
-    fn character(&mut self, path: &Path, centre: (f32, f32), radius: f32, top: f32) {
-        let Ok(icon) = image::open(path) else {
+    /// Her standing art, or failing that her icon with its frame taken off, placed like the
+    /// game does: the tips of her ears `EAR_GAP` apart, centred on the ring, `top` high. Inside
+    /// the ring she is cut off by its edge; above it her ears stick out.
+    fn character(&mut self, stand: &Path, icon: &Path, centre: (f32, f32), radius: f32, top: f32) {
+        let art = match image::open(stand) {
+            Ok(art) => art.into_rgba8(),
+            Err(_) => match image::open(icon) {
+                Ok(icon) => cut_out(&icon.into_rgba8()),
+                Err(_) => return,
+            },
+        };
+        let Some((x0, y0, x1, y1)) = visible_box(&art) else {
             return;
         };
-        let cut = cut_out(&icon.into_rgba8());
-        let Some((x0, y0, x1, y1)) = visible_box(&cut) else {
-            return;
-        };
-        let (bw, bh) = ((x1 - x0 + 1) as f32, (y1 - y0 + 1) as f32);
-        let scale = (centre.1 + radius - top) / bh * 1.17;
-        let size = ((bw * scale).max(1.0) as u32, (bh * scale).max(1.0) as u32);
-        let part = imageops::crop_imm(&cut, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image();
-        let fitted = imageops::resize(&part, size.0, size.1, FilterType::Lanczos3);
-        let left = centre.0 - size.0 as f32 / 2.0;
+        let (scale, mid) = ears(&art, (x0, y0, x1, y1)).map_or_else(
+            || {
+                let scale = (centre.1 + radius - top) / (y1 - y0 + 1) as f32 * 1.17;
+                (scale, (x0 + x1) as f32 / 2.0)
+            },
+            |(spacing, mid)| (EAR_GAP / spacing, mid),
+        );
+        let size = (
+            (art.width() as f32 * scale).max(1.0) as u32,
+            (art.height() as f32 * scale).max(1.0) as u32,
+        );
+        let fitted = imageops::resize(&art, size.0, size.1, FilterType::Lanczos3);
+        let left = centre.0 - mid * scale;
+        let up = top - y0 as f32 * scale;
         for (px, py, pixel) in fitted.enumerate_pixels() {
-            let (x, y) = (left + px as f32 + 0.5, top + py as f32 + 0.5);
+            let (x, y) = (left + px as f32 + 0.5, up + py as f32 + 0.5);
             let d = ((x - centre.0).powi(2) + (y - centre.1).powi(2)).sqrt();
             let in_ring = (radius + 0.5 - d).clamp(0.0, 1.0);
-            // Above the ring's upper rim she may stick out freely.
-            let free = if y < centre.1 - radius * 0.55 {
-                1.0
-            } else {
-                0.0
-            };
-            let keep = in_ring.max(free);
-            if keep > 0.0 {
+            // Above the ring's rim she may stick out freely.
+            let keep = if y < centre.1 - radius { 1.0 } else { in_ring };
+            if keep > 0.0 && pixel.0[3] > 0 {
                 self.blend(
                     (left + px as f32) as i32 * SCALE as i32,
-                    (top + py as f32) as i32 * SCALE as i32,
+                    (up + py as f32) as i32 * SCALE as i32,
                     pixel.0,
                     keep,
                 );
@@ -614,6 +629,7 @@ fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees) {
         c.flat(rect(71.0, 260.0, 164.0, 32.0), 16.0, [236, 231, 224, 150]);
         c.round(pill, 15.0, [255, 254, 252, 235], [246, 243, 238, 235]);
         let score = group_digits(rating);
+        c.digits();
         let w = c.glyph_width(&score, 23.0);
         c.shaded(
             153.0 - w / 2.0,
@@ -623,12 +639,19 @@ fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees) {
             ([190, 116, 60, 255], [128, 70, 28, 255]),
             &score,
         );
+        c.heavy(true);
     }
 
     // The gold ring, and her in front of it with her ears sticking out above.
     c.sprite(sp.get("ring"), 56.0, 84.0);
     c.heavy(false);
-    c.character(&umas.picture(uma.trainee), (152.0, 181.3), 77.0, 73.0);
+    c.character(
+        &umas.stand(uma.trainee),
+        &umas.picture(uma.trainee),
+        (152.0, 181.3),
+        77.0,
+        73.0,
+    );
 
     c.heavy(true);
     if let Some(rating) = uma.rating {
@@ -759,6 +782,36 @@ fn grow(mask: &[bool], w: usize, h: usize, n: usize, outwards: bool) -> Vec<bool
     out
 }
 
+/// How far apart the tips of her ears are in the game's window.
+const EAR_GAP: f32 = 88.0;
+
+/// How far apart the tips of her ears are in a picture, and where their middle is.
+fn ears(art: &RgbaImage, (x0, y0, x1, y1): (u32, u32, u32, u32)) -> Option<(f32, f32)> {
+    let reach = (y1 - y0) as f32 * 0.1;
+    let tops: Vec<Option<u32>> = (x0..=x1)
+        .map(|x| (y0..=y1).find(|&y| art.get_pixel(x, y).0[3] > 100))
+        .collect();
+    let mut groups: Vec<(f32, u32)> = Vec::new();
+    let mut last = None;
+    for (i, top) in tops.iter().enumerate() {
+        if top.is_none_or(|t| (t - y0) as f32 > reach) {
+            continue;
+        }
+        let x = (x0 as usize + i) as f32;
+        match (last, groups.last_mut()) {
+            (Some(prev), Some((sum, n))) if i - prev <= 3 => {
+                *sum += x;
+                *n += 1;
+            }
+            _ => groups.push((x, 1)),
+        }
+        last = Some(i);
+    }
+    let (first, end) = (groups.first()?, groups.last()?);
+    let (l, r) = (first.0 / first.1 as f32, end.0 / end.1 as f32);
+    (groups.len() >= 2 && r - l > 8.0).then_some((r - l, (l + r) / 2.0))
+}
+
 /// The corners of the part of a picture that isn't see-through.
 fn visible_box(image: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
     let mut found: Option<(u32, u32, u32, u32)> = None;
@@ -831,6 +884,7 @@ fn stats(c: &mut Canvas, sp: &Sprites, uma: &StableUma, art: &Path) {
             false,
         );
         let number = uma.stats[n].to_string();
+        c.digits();
         let w = c.glyph_width(&number, 28.5);
         c.shaded(
             x + 100.0 - w / 2.0,
@@ -841,6 +895,7 @@ fn stats(c: &mut Canvas, sp: &Sprites, uma: &StableUma, art: &Path) {
             &number,
         );
     }
+    c.heavy(false);
 }
 
 fn aptitudes(c: &mut Canvas, sp: &Sprites, uma: &StableUma, art: &Path) {
