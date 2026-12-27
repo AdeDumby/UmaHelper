@@ -545,8 +545,8 @@ impl Canvas {
             let (x, y) = (left + px as f32 + 0.5, up + py as f32 + 0.5);
             let d = ((x - centre.0).powi(2) + (y - centre.1).powi(2)).sqrt();
             let in_ring = (radius + 0.5 - d).clamp(0.0, 1.0);
-            // Above the ring's rim she may stick out freely.
-            let keep = if y < centre.1 - radius { 1.0 } else { in_ring };
+            // Above the ring's middle she isn't cut off at all, as the ring runs behind her.
+            let keep = if y < centre.1 { 1.0 } else { in_ring };
             if keep > 0.0 && pixel.0[3] > 0 {
                 self.blend(
                     (left + px as f32) as i32 * SCALE as i32,
