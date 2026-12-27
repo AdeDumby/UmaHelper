@@ -165,8 +165,24 @@ impl Canvas {
 
     /// A picture file fitted into a box; `round` cuts it to a circle.
     fn picture(&mut self, path: &Path, r: Rect, round: bool) {
+        self.cropped(path, r, round, 0.0);
+    }
+
+    /// As `picture`, with a share of each side cut away first (a frame, say).
+    fn cropped(&mut self, path: &Path, r: Rect, round: bool, margin: f32) {
         let Ok(image) = image::open(path) else {
             return;
+        };
+        let image = if margin > 0.0 {
+            let (iw, ih) = (image.width() as f32, image.height() as f32);
+            image.crop_imm(
+                (iw * margin) as u32,
+                (ih * margin) as u32,
+                (iw * (1.0 - 2.0 * margin)) as u32,
+                (ih * (1.0 - 2.0 * margin)) as u32,
+            )
+        } else {
+            image
         };
         let (w, h) = ((r.w * SCALE) as u32, (r.h * SCALE) as u32);
         let fitted = DynamicImage::ImageRgba8(image.into_rgba8())
@@ -189,8 +205,15 @@ impl Canvas {
         }
     }
 
+    /// `size` is the font's em in design units, as a type designer counts it.
+    fn scale(&self, size: f32) -> PxScale {
+        let height = self.font.height_unscaled();
+        let em = self.font.units_per_em().unwrap_or(height);
+        PxScale::from(size * SCALE * height / em)
+    }
+
     fn glyph_width(&self, text: &str, size: f32) -> f32 {
-        let scaled = self.font.as_scaled(PxScale::from(size * SCALE));
+        let scaled = self.font.as_scaled(self.scale(size));
         text.chars()
             .map(|c| scaled.h_advance(scaled.glyph_id(c)))
             .sum::<f32>()
@@ -199,7 +222,7 @@ impl Canvas {
 
     /// Text with its left edge at `x` and its middle at `y`.
     fn text(&mut self, x: f32, y: f32, size: f32, color: Color, text: &str) {
-        let scale = PxScale::from(size * SCALE);
+        let scale = self.scale(size);
         let font = self.font.clone();
         let scaled = font.as_scaled(scale);
         let mut pen = x * SCALE;
@@ -281,10 +304,13 @@ fn mark(canvas: &mut Canvas, x: f32, y: f32, size: f32, color: Color, mark: char
 
 /// The skills as the window lists them: her unique ones first, then gold, then the rest.
 fn ordered(uma: &StableUma, skills: &Skills) -> Vec<u32> {
-    let rarity = |id: &u32| skills.get(id).map_or(1, |s| s.rarity);
     let mut list = uma.skills.clone();
-    list.sort_by_key(|id| std::cmp::Reverse(rarity(id).max(1)));
-    // Unique (3) first, gold (2) next; the rest keep the order she has them in.
+    list.sort_by_key(|id| match skills.get(id).map_or(1, |s| s.rarity) {
+        3 | 4 => 0,
+        5 => 1,
+        2 => 2,
+        _ => 3,
+    });
     list
 }
 
@@ -435,11 +461,11 @@ fn title_bar(c: &mut Canvas) {
     );
     // The diamond lattice that fades out towards the middle.
     for row in 0..5 {
-        for col in 0..14 {
+        for col in 0..11 {
             let cx = 8.0 + col as f32 * 18.0 + if row % 2 == 1 { 9.0 } else { 0.0 };
             let cy = 6.0 + row as f32 * 14.0;
-            let fade = 1.0 - col as f32 / 14.0;
-            let color = [190, 240, 70, (110.0 * fade) as u8];
+            let fade = 1.0 - col as f32 / 11.0;
+            let color = [96, 178, 8, (150.0 * fade) as u8];
             c.polygon(
                 &[
                     (cx, cy - 8.0),
@@ -478,7 +504,7 @@ fn carrot(c: &mut Canvas) {
     c.edged(&body, [244, 244, 248, 255], [120, 122, 134, 255], 3.0);
     for angle in [-28.0, 0.0, 28.0] {
         let leaf = rotated(
-            &[(0.0, -20.0), (-5.0, -33.0), (0.0, -40.0), (5.0, -33.0)],
+            &[(0.0, -16.0), (-6.0, -28.0), (0.0, -38.0), (6.0, -28.0)],
             43.0 + 4.0,
             115.0 - 8.0,
             38.0 + angle,
@@ -526,7 +552,7 @@ fn medal(c: &mut Canvas, cx: f32, cy: f32, label: &str) {
         );
     }
     // The RANK ribbon with notched ends.
-    let (l, r, t, b) = (cx - 41.0, cx + 41.0, cy + 12.0, cy + 31.0);
+    let (l, r, t, b) = (cx - 41.0, cx + 41.0, cy + 20.0, cy + 39.0);
     c.polygon(
         &[
             (l, t),
@@ -563,25 +589,18 @@ fn profile(c: &mut Canvas, uma: &StableUma, umas: &Trainees) {
     c.circle(152.0, 175.0, 86.0, [236, 178, 36, 255]);
     c.circle(152.0, 175.0, 79.0, [255, 238, 150, 255]);
     c.circle(152.0, 175.0, 73.0, [248, 192, 52, 255]);
-    c.picture(
+    c.cropped(
         &umas.picture(uma.trainee),
-        rect(80.0, 103.0, 144.0, 144.0),
+        rect(76.0, 99.0, 152.0, 152.0),
         true,
+        0.1,
     );
-    let pill = rect(72.0, 261.0, 162.0, 30.0);
-    c.flat(pill, 15.0, [250, 247, 242, 235]);
-    c.centered(
-        153.0,
-        276.0,
-        21.5,
-        BROWN,
-        &uma.rating.map_or_else(String::new, group_digits),
-    );
-
     if let Some(rating) = uma.rating {
-        medal(c, 303.0, 133.0, &ranks::rating_label(rating));
+        c.flat(rect(72.0, 261.0, 162.0, 30.0), 15.0, [250, 247, 242, 235]);
+        c.centered(153.0, 276.0, 21.5, BROWN, &group_digits(rating));
+        medal(c, 303.0, 125.0, &ranks::rating_label(rating));
+        c.centered(303.0, 179.0, 17.5, BROWN, "Epithet");
     }
-    c.centered(303.0, 179.0, 17.5, BROWN, "Epithet");
 
     if let Some(t) = umas.get(uma.trainee) {
         c.centered(527.0, 111.0, 21.5, BROWN, &t.title);
@@ -590,47 +609,50 @@ fn profile(c: &mut Canvas, uma: &StableUma, umas: &Trainees) {
     c.flat(rect(350.0, 176.5, 423.0, 1.2), 0.0, [255, 255, 255, 220]);
 
     // The epithet ribbon.
-    let (l, r, t, b) = (363.0, 620.0, 191.0, 228.0);
-    c.polygon(
-        &[
-            (l, t),
-            (r, t),
-            (r - 12.0, (t + b) / 2.0),
-            (r, b),
-            (l, b),
-            (l + 12.0, (t + b) / 2.0),
-        ],
-        [196, 120, 0, 255],
-    );
-    c.polygon(
-        &[
-            (l + 3.0, t + 3.0),
-            (r - 3.0, t + 3.0),
-            (r - 14.0, (t + b) / 2.0),
-            (r - 3.0, b - 5.0),
-            (l + 3.0, b - 5.0),
-            (l + 14.0, (t + b) / 2.0),
-        ],
-        [255, 190, 28, 255],
-    );
-    c.flat(
-        rect(l + 14.0, t + 3.0, r - l - 28.0, 14.0),
-        0.0,
-        [255, 214, 82, 255],
-    );
     if !uma.epithet.is_empty() {
-        let w = c.glyph_width(&uma.epithet, 17.8);
-        c.edged_text(
-            (l + r) / 2.0 - w / 2.0,
-            (t + b) / 2.0 - 2.0,
-            17.8,
-            (WHITE, [190, 110, 0, 255]),
-            0.7,
-            &uma.epithet,
+        let (l, r, t, b) = (363.0, 620.0, 191.0, 228.0);
+        c.polygon(
+            &[
+                (l, t),
+                (r, t),
+                (r - 12.0, (t + b) / 2.0),
+                (r, b),
+                (l, b),
+                (l + 12.0, (t + b) / 2.0),
+            ],
+            [196, 120, 0, 255],
         );
+        c.polygon(
+            &[
+                (l + 3.0, t + 3.0),
+                (r - 3.0, t + 3.0),
+                (r - 14.0, (t + b) / 2.0),
+                (r - 3.0, b - 5.0),
+                (l + 3.0, b - 5.0),
+                (l + 14.0, (t + b) / 2.0),
+            ],
+            [255, 190, 28, 255],
+        );
+        c.flat(
+            rect(l + 14.0, t + 3.0, r - l - 28.0, 14.0),
+            0.0,
+            [255, 214, 82, 255],
+        );
+        {
+            let w = c.glyph_width(&uma.epithet, 17.8);
+            c.edged_text(
+                (l + r) / 2.0 - w / 2.0,
+                (t + b) / 2.0 - 2.0,
+                17.8,
+                (WHITE, [190, 110, 0, 255]),
+                0.7,
+                &uma.epithet,
+            );
+        }
     }
 
-    // "Change" and the pencil.
+    // "Change", the share button and the pencil.
+    share(c);
     let change = rect(641.0, 181.0, 134.0, 48.0);
     c.flat(rect(641.0, 184.0, 134.0, 48.0), 24.0, [150, 140, 160, 255]);
     c.flat(change, 24.0, [96, 88, 108, 255]);
@@ -661,6 +683,58 @@ fn profile(c: &mut Canvas, uma: &StableUma, umas: &Trainees) {
         &rotated(&[(-3.5, 6.0), (3.5, 6.0), (0.0, 12.0)], 749.0, 268.0, 45.0),
         [244, 214, 160, 255],
     );
+}
+
+/// The green button with the share arrow, top right of her picture.
+fn share(c: &mut Canvas) {
+    let (x, y) = (746.0, 122.0);
+    c.circle(x, y + 2.0, 32.0, [60, 120, 10, 255]);
+    c.circle(x, y, 32.0, WHITE);
+    c.round(
+        rect(x - 28.0, y - 28.0, 56.0, 56.0),
+        28.0,
+        [150, 226, 30, 255],
+        [90, 184, 8, 255],
+    );
+    c.outline(rect(x - 12.0, y - 9.0, 24.0, 20.0), 4.0, 3.0, WHITE);
+    c.polygon(
+        &[(x + 1.0, y - 14.0), (x + 15.0, y - 3.0), (x + 1.0, y + 8.0)],
+        WHITE,
+    );
+    c.flat(rect(x - 6.0, y - 5.0, 12.0, 5.0), 1.0, WHITE);
+}
+
+/// A line of some thickness through points.
+fn stroke(c: &mut Canvas, points: &[(f32, f32)], width: f32, color: Color) {
+    for pair in points.windows(2) {
+        let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len = (dx * dx + dy * dy).sqrt();
+        let (nx, ny) = (-dy / len * width / 2.0, dx / len * width / 2.0);
+        c.polygon(
+            &[
+                (x0 + nx, y0 + ny),
+                (x1 + nx, y1 + ny),
+                (x1 - nx, y1 - ny),
+                (x0 - nx, y0 - ny),
+            ],
+            color,
+        );
+    }
+    for &(x, y) in points {
+        c.circle(x, y, width / 2.0, color);
+    }
+}
+
+/// The two green chevrons beside the aptitudes, half outside the window.
+fn arrows(c: &mut Canvas) {
+    let y = 476.0;
+    for (x, step) in [(30.0, -1.0), (762.0, 1.0)] {
+        let shape = [(x, y - 36.0), (x + step * 22.0, y), (x, y + 36.0)];
+        stroke(c, &shape, 11.0, [104, 160, 20, 255]);
+        stroke(c, &shape, 7.0, WHITE);
+        stroke(c, &shape, 3.5, [168, 226, 40, 255]);
+    }
 }
 
 fn group_digits(n: u32) -> String {
@@ -842,10 +916,11 @@ fn tabs(c: &mut Canvas) {
         [146, 224, 40, 255],
         [106, 190, 10, 255],
     );
-    c.flat(
+    c.round(
         rect(240.0, TABS_TOP + 1.0, 28.0, 43.0),
         0.0,
-        [122, 204, 22, 255],
+        [146, 224, 40, 255],
+        [106, 190, 10, 255],
     );
     c.flat(
         rect(268.0, TABS_TOP + 3.0, 1.5, 39.0),
@@ -866,8 +941,9 @@ fn tabs(c: &mut Canvas) {
 fn plate(c: &mut Canvas, uma: &StableUma, skills: &Skills, art: &Path, id: u32, x: f32, y: f32) {
     let skill = skills.get(&id);
     let rarity = skill.map_or(1, |s| s.rarity);
+    let unique = matches!(rarity, 3 | 4);
     let (left, right, edge) = match rarity {
-        1 => (
+        1 | 5 => (
             [232, 229, 244, 255],
             [188, 185, 214, 255],
             [165, 158, 198, 255],
@@ -899,21 +975,18 @@ fn plate(c: &mut Canvas, uma: &StableUma, skills: &Skills, art: &Path, id: u32, 
     }
     let name = skill.map_or_else(|| format!("Skill {id}"), |s| s.name.clone());
     let (text, suffix) = split_mark(&name);
-    let room = if uma.levels.contains_key(&id) {
-        215.0
-    } else {
-        285.0
-    };
-    let mut size = 18.0;
-    while c.glyph_width(text, size) > room && size > 13.0 {
-        size -= 0.5;
-    }
+    let room = if unique { 175.0 } else { 235.0 };
+    let size = 18.0;
     let (tx, middle) = (x + 66.0, y + 30.0);
     if c.glyph_width(text, size) > room {
+        // Too long for one line: break after as many words as fit.
         let words: Vec<&str> = text.split(' ').collect();
-        let half = words.len().div_ceil(2);
-        c.text(tx, middle - 10.0, 15.0, BROWN, &words[..half].join(" "));
-        c.text(tx, middle + 10.0, 15.0, BROWN, &words[half..].join(" "));
+        let mut cut = 1;
+        while cut < words.len() && c.glyph_width(&words[..=cut].join(" "), size) <= room {
+            cut += 1;
+        }
+        c.text(tx, middle - 11.0, size, BROWN, &words[..cut].join(" "));
+        c.text(tx, middle + 11.0, size, BROWN, &words[cut..].join(" "));
     } else {
         c.text(tx, middle, size, BROWN, text);
         if let Some(m) = suffix {
@@ -921,7 +994,7 @@ fn plate(c: &mut Canvas, uma: &StableUma, skills: &Skills, art: &Path, id: u32, 
             mark(c, after, middle, size, BROWN, m);
         }
     }
-    if let Some(level) = uma.levels.get(&id) {
+    if let Some(level) = uma.levels.get(&id).filter(|_| unique) {
         let label = format!("Lvl {level}");
         let w = c.glyph_width(&label, 18.0);
         c.text(x + PLATE_W - 14.0 - w, middle, 18.0, BROWN, &label);
@@ -973,6 +1046,7 @@ pub fn render(uma: &StableUma, umas: &Trainees, skills: &Skills, art: &Path) -> 
     profile(&mut c, uma, umas);
     stats(&mut c, uma, art);
     aptitudes(&mut c, uma, art);
+    arrows(&mut c);
     tabs(&mut c);
 
     c.flat(
