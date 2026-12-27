@@ -523,7 +523,8 @@ impl Canvas {
             (art.height() as f32 * scale).max(1.0) as u32,
         );
         let fitted = imageops::resize(&art, size.0, size.1, FilterType::Lanczos3);
-        let left = centre.0 - mid * scale;
+        // Her middle sits a little left of the ring's.
+        let left = centre.0 - 9.0 - mid * scale;
         let up = top - y0 as f32 * scale;
         for (px, py, pixel) in fitted.enumerate_pixels() {
             let (x, y) = (left + px as f32 + 0.5, up + py as f32 + 0.5);
@@ -783,7 +784,7 @@ fn grow(mask: &[bool], w: usize, h: usize, n: usize, outwards: bool) -> Vec<bool
 }
 
 /// How far apart the tips of her ears are in the game's window.
-const EAR_GAP: f32 = 88.0;
+const EAR_GAP: f32 = 63.0;
 
 /// How far apart the tips of her ears are in a picture, and where their middle is.
 fn ears(art: &RgbaImage, (x0, y0, x1, y1): (u32, u32, u32, u32)) -> Option<(f32, f32)> {
