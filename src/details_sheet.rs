@@ -547,6 +547,9 @@ impl Canvas {
             let in_ring = (radius + 0.5 - d).clamp(0.0, 1.0);
             // Above the ring's middle she isn't cut off at all, as the ring runs behind her.
             let keep = if y < centre.1 { 1.0 } else { in_ring };
+            // The top of her fades out gradually instead of ending sharply.
+            let fade = ((y - top) / EAR_FADE).clamp(0.0, 1.0);
+            let keep = keep * fade * fade * (3.0 - 2.0 * fade);
             if keep > 0.0 && pixel.0[3] > 0 {
                 self.blend(
                     (left + px as f32) as i32 * SCALE as i32,
@@ -804,6 +807,8 @@ fn grow(mask: &[bool], w: usize, h: usize, n: usize, outwards: bool) -> Vec<bool
 
 /// How far apart the tips of her ears are in the game's window.
 const EAR_GAP: f32 = 63.0;
+/// Over how many pixels the top of her ears fades in.
+const EAR_FADE: f32 = 22.0;
 
 /// How far apart the tips of her ears are in a picture, and where their middle is.
 fn ears(art: &RgbaImage, (x0, y0, x1, y1): (u32, u32, u32, u32)) -> Option<(f32, f32)> {
