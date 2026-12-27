@@ -180,6 +180,13 @@ impl Downloads {
             for (n, (url, file)) in missing.into_iter().enumerate() {
                 match fetch(&url, &file) {
                     Ok(()) => in_a_row = 0,
+                    // Not every outfit has standing art: note it, so it isn't asked for again.
+                    Err(e)
+                        if url.contains("chara_stand")
+                            && format!("{e:#}").contains("http status: 4") =>
+                    {
+                        let _ = std::fs::write(&file, b"");
+                    }
                     Err(e) => {
                         failed += 1;
                         in_a_row += 1;

@@ -180,10 +180,10 @@ pub fn picture_url(id: u32) -> String {
     )
 }
 
-/// Her standing art: a 512 pixel square with a see-through background.
+/// Her standing art: a square with a see-through background.
 pub fn stand_url(id: u32) -> String {
     format!(
-        "https://umamusu.wiki/w/thumb.php?f=Game_Asset_chara_stand_{}_{id}.png&width=512",
+        "https://umamusu.wiki/w/thumb.php?f=Game_Asset_chara_stand_{}_{id}.png&width=480",
         id / 100
     )
 }
