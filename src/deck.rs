@@ -164,6 +164,22 @@ pub fn limits(skill: &Skill) -> Option<String> {
     (!notes.is_empty()).then(|| format!("({})", notes.join(", ")))
 }
 
+/// For a skill that only works for some styles or distances (`group` 1 or 2 of
+/// `trainees::GROUPS`): whether it works for this value of them. `None` for a skill that
+/// isn't limited in that respect.
+pub fn tailored_to(skill: &Skill, group: usize, value: usize) -> Option<bool> {
+    let fits = skill.fits? & !skill.rarely.unwrap_or(0);
+    let at = |v| {
+        let mut build = Build::default();
+        *[&mut build.track, &mut build.distance, &mut build.style][group] = Some(v);
+        build.mask()
+    };
+    let count = GROUPS.get(group)?.1.len();
+    (0..count)
+        .any(|v| fits & at(v) == 0)
+        .then(|| fits & at(value) != 0)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Suits {
     /// It can't work in this race.
@@ -431,6 +447,24 @@ pub fn totals(cards: &Cards, deck: &[u32]) -> Totals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skill_for_one_style_is_tailored_to_it() {
+        let front = Skill {
+            fits: Some(
+                Build {
+                    style: Some(0),
+                    ..Build::default()
+                }
+                .mask(),
+            ),
+            ..Skill::default()
+        };
+        assert_eq!(tailored_to(&front, 2, 0), Some(true));
+        assert_eq!(tailored_to(&front, 2, 3), Some(false));
+        // Not limited by distance.
+        assert_eq!(tailored_to(&front, 1, 0), None);
+    }
 
     fn build(distance: usize, style: usize) -> Build {
         Build {

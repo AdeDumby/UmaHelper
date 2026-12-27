@@ -9,8 +9,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::deck;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, Clone, Debug, Serialize, Deserialize)]
 pub struct Skill {
     pub name: String,
     pub description: String,

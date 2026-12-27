@@ -14,6 +14,7 @@ use crate::{
     scroll::LeftScroll,
     skill_score, skills,
     textures::{Texture, Textures, game_font},
+    trainees::GROUPS,
     upgrades::{self, Upgrades},
 };
 
@@ -40,6 +41,10 @@ pub struct CardsPage {
     rarities: BTreeSet<u8>,
     kinds: BTreeSet<Kind>,
     owned_only: bool,
+    /// Only cards whose tailored skills mostly suit this style.
+    style: Option<usize>,
+    /// The same for a distance.
+    distance: Option<usize>,
     /// Only owned cards below the level their limit break allows.
     can_level: bool,
     /// Parts of skill or boost names the cards must have.
@@ -108,6 +113,20 @@ impl CardsPage {
                 let icon = self.art.get(ui.ctx(), dir.clone(), Icon::Type(kind));
                 icon_toggle(ui, &mut self.kinds, kind, &format!("{kind:?}"), icon);
             }
+            ui.separator();
+            for (group, chosen) in [(2, &mut self.style), (1, &mut self.distance)] {
+                let (title, names) = GROUPS[group];
+                let text = chosen.map_or(title, |v| names[v]);
+                egui::ComboBox::from_id_salt(("cards_lean", group))
+                    .width(90.0)
+                    .selected_text(text)
+                    .show_ui(ui, |ui| {
+                        ui.pick(chosen, None, title);
+                        for (value, name) in names.iter().enumerate() {
+                            ui.pick(chosen, Some(value), *name);
+                        }
+                    });
+            }
         });
         ui.separator();
 
@@ -119,6 +138,15 @@ impl CardsPage {
             .filter(|c| !self.owned_only || cards.owned.contains_key(&c.id))
             .filter(|c| !self.can_level || can_level(c, cards.owned.get(&c.id)))
             .filter(|c| card_list::has(c, &cards.skills, &cards.choices, &self.ability))
+            .filter(|c| {
+                [(2, self.style), (1, self.distance)]
+                    .into_iter()
+                    .all(|(group, wanted)| {
+                        wanted.is_none_or(|v| {
+                            card_list::leans(c, &cards.skills, &cards.choices, group, v)
+                        })
+                    })
+            })
             .filter(|c| {
                 self.only
                     .is_none_or(|k| card_list::kind_count(c, &cards.skills, &cards.choices, k) > 0)

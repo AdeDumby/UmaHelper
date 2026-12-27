@@ -5,9 +5,11 @@ use std::{cmp::Ordering, collections::BTreeSet};
 
 use crate::{
     cards::{Card, Owned},
+    deck,
     events::{self, Events},
     skill_score,
     skills::{self, Skills},
+    trainees,
 };
 
 /// The level a card's numbers are read at: yours, or the highest there is for
@@ -55,6 +57,28 @@ fn all_skills(card: &Card, choices: &Events) -> BTreeSet<u32> {
     let mut all = event_skills(card, choices);
     all.extend(&card.hints);
     all
+}
+
+/// Whether most of the card's skills that are tailored to a style or a distance (`group` 1
+/// or 2 of `trainees::GROUPS`) are tailored to this one: it has some, and no other value
+/// has more.
+pub fn leans(card: &Card, skills: &Skills, choices: &Events, group: usize, value: usize) -> bool {
+    let count = trainees::GROUPS.get(group).map_or(0, |g| g.1.len());
+    let mut counts = vec![0_usize; count];
+    for skill in all_skills(card, choices)
+        .into_iter()
+        .filter_map(|id| skills.get(&id))
+    {
+        for (v, n) in counts.iter_mut().enumerate() {
+            if deck::tailored_to(skill, group, v) == Some(true) {
+                *n += 1;
+            }
+        }
+        // A skill that isn't limited counts for nothing.
+    }
+    counts
+        .get(value)
+        .is_some_and(|&n| n > 0 && counts.iter().all(|&o| o <= n))
 }
 
 /// How many of the card's skills do this kind of thing.
