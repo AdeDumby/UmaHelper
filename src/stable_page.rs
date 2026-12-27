@@ -940,7 +940,7 @@ fn spark_rows(
 }
 
 /// A picture from a file, kept as a texture.
-fn portrait(
+pub(crate) fn portrait(
     textures: &mut HashMap<String, egui::TextureHandle>,
     ui: &mut egui::Ui,
     path: &Path,
