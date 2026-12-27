@@ -9,16 +9,10 @@ use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use anyhow::{Context, Result};
 use image::{DynamicImage, Rgba, RgbaImage, imageops::FilterType};
 
-use crate::{
-    art::Icon,
-    ranks,
-    skills::Skills,
-    stable::{STATS, StableUma},
-    trainees::{GROUPS, Trainees},
-};
+use crate::{art::Icon, ranks, skills::Skills, stable::StableUma, trainees::Trainees};
 
 /// Everything is laid out in the game window's own pixels, then drawn at `SCALE` times.
-const SCALE: f32 = 2.0;
+const SCALE: f32 = 1.0;
 const FONT: &[u8] = include_bytes!("../assets/fonts/MPLUSRounded1c-Bold-latin.ttf");
 const HEAVY: &[u8] = include_bytes!("../assets/fonts/MPLUSRounded1c-ExtraBold-latin.ttf");
 /// The game's lettering is narrower than the stand-in font, so letters are drawn this much taller.
@@ -27,7 +21,6 @@ const TALL: f32 = 1.1;
 type Color = [u8; 4];
 
 const BROWN: Color = [121, 64, 22, 255];
-const GREEN: Color = [120, 205, 10, 255];
 const WHITE: Color = [255, 255, 255, 255];
 
 #[derive(Clone, Copy)]
@@ -276,11 +269,6 @@ impl Canvas {
             });
         }
     }
-
-    fn centered(&mut self, cx: f32, y: f32, size: f32, color: Color, text: &str) {
-        let width = self.glyph_width(text, size);
-        self.text(cx - width / 2.0, y, size, color, text);
-    }
 }
 
 /// The ○ ◎ × the game puts after some names aren't in the font, so they are
@@ -345,18 +333,6 @@ fn ordered(uma: &StableUma, skills: &Skills) -> Vec<u32> {
     list
 }
 
-/// The game's own window, in the pixels of the screenshots it was measured on.
-const PANEL_W: f32 = 792.0;
-const TITLE_H: f32 = 68.0;
-const PROFILE_BOTTOM: f32 = 294.0;
-const STATS_TOP: f32 = 307.0;
-const TABS_TOP: f32 = 563.0;
-const LIST_TOP: f32 = 628.0;
-const PLATE_W: f32 = 363.0;
-const PLATE_H: f32 = 59.0;
-const ROW_STEP: f32 = 83.7;
-const LIST_PAD: f32 = 14.0;
-
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect { x, y, w, h }
 }
@@ -390,75 +366,6 @@ impl Canvas {
                 }
                 if hits > 0 {
                     self.blend(px, py, color, hits as f32 / (N * N) as f32);
-                }
-            }
-        }
-    }
-
-    /// A convex shape with a coloured edge: the edge colour first, then the fill shrunk inside it.
-    fn edged(&mut self, points: &[(f32, f32)], fill: Color, edge: Color, inset: f32) {
-        self.polygon(points, edge);
-        let n = points.len() as f32;
-        let (cx, cy) = points
-            .iter()
-            .fold((0.0, 0.0), |a, p| (a.0 + p.0 / n, a.1 + p.1 / n));
-        let reach = points
-            .iter()
-            .map(|p| ((p.0 - cx).powi(2) + (p.1 - cy).powi(2)).sqrt())
-            .fold(0.0, f32::max);
-        let k = ((reach - inset) / reach).max(0.1);
-        let inner: Vec<(f32, f32)> = points
-            .iter()
-            .map(|p| (cx + (p.0 - cx) * k, cy + (p.1 - cy) * k))
-            .collect();
-        self.polygon(&inner, fill);
-    }
-
-    /// A box shaded through several colours from its left to its right.
-    fn stops(&mut self, r: Rect, radius: f32, stops: &[(f32, Color)]) {
-        let r2 = Rect {
-            x: r.x * SCALE,
-            y: r.y * SCALE,
-            w: r.w * SCALE,
-            h: r.h * SCALE,
-        };
-        let radius = radius * SCALE;
-        for py in (r2.y.floor() as i32 - 1)..(r2.y + r2.h).ceil() as i32 + 1 {
-            for px in (r2.x.floor() as i32 - 1)..(r2.x + r2.w).ceil() as i32 + 1 {
-                let c = inside(r2, radius, px as f32 + 0.5, py as f32 + 0.5);
-                if c > 0.0 {
-                    let t = ((px as f32 - r2.x) / r2.w).clamp(0.0, 1.0);
-                    let k = stops
-                        .iter()
-                        .position(|s| s.0 >= t)
-                        .unwrap_or(stops.len() - 1);
-                    let color = if k == 0 {
-                        stops[0].1
-                    } else {
-                        let (a, b) = (stops[k - 1], stops[k]);
-                        mix(a.1, b.1, (t - a.0) / (b.0 - a.0).max(0.001))
-                    };
-                    self.blend(px, py, color, c);
-                }
-            }
-        }
-    }
-
-    /// A box shaded from one side to the other.
-    fn sideways(&mut self, r: Rect, radius: f32, left: Color, right: Color) {
-        let r2 = Rect {
-            x: r.x * SCALE,
-            y: r.y * SCALE,
-            w: r.w * SCALE,
-            h: r.h * SCALE,
-        };
-        let radius = radius * SCALE;
-        for py in (r2.y.floor() as i32 - 1)..(r2.y + r2.h).ceil() as i32 + 1 {
-            for px in (r2.x.floor() as i32 - 1)..(r2.x + r2.w).ceil() as i32 + 1 {
-                let c = inside(r2, radius, px as f32 + 0.5, py as f32 + 0.5);
-                if c > 0.0 {
-                    let t = (px as f32 - r2.x) / r2.w;
-                    self.blend(px, py, mix(left, right, t), c);
                 }
             }
         }
@@ -505,74 +412,84 @@ fn contains(points: &[(f32, f32)], x: f32, y: f32) -> bool {
     inside
 }
 
-/// The slanted pencil and the leaf-topped carrot are shapes with no picture
-/// to take from the game, so they are drawn here.
-fn rotated(points: &[(f32, f32)], cx: f32, cy: f32, degrees: f32) -> Vec<(f32, f32)> {
-    let (s, c) = degrees.to_radians().sin_cos();
-    points
-        .iter()
-        .map(|&(x, y)| (cx + x * c - y * s, cy + x * s + y * c))
-        .collect()
+/// The game's own window, in the pixels of the screenshots it was measured on.
+const PANEL_W: f32 = 792.0;
+const LIST_TOP: f32 = 611.0;
+const FIRST_PLATE: f32 = 647.0;
+const PLATE_H: f32 = 65.0;
+const ROW_STEP: f32 = 83.67;
+const STATS_TOP: f32 = 307.0;
+
+/// Pieces of the window cut from the game's own screenshots.
+struct Sprites {
+    list: Vec<(&'static str, RgbaImage)>,
 }
 
-fn title_bar(c: &mut Canvas) {
-    c.round(
-        rect(0.0, 0.0, PANEL_W, TITLE_H + 14.0),
-        14.0,
-        [164, 227, 20, 255],
-        [122, 201, 18, 255],
-    );
-    // The diamond lattice that fades out towards the middle.
-    for row in 0..5 {
-        for col in 0..11 {
-            let cx = 8.0 + col as f32 * 18.0 + if row % 2 == 1 { 9.0 } else { 0.0 };
-            let cy = 6.0 + row as f32 * 14.0;
-            let fade = 1.0 - col as f32 / 11.0;
-            let color = [96, 178, 8, (150.0 * fade) as u8];
-            c.polygon(
-                &[
-                    (cx, cy - 8.0),
-                    (cx + 8.0, cy),
-                    (cx, cy + 8.0),
-                    (cx - 8.0, cy),
-                ],
-                color,
+macro_rules! sprite_list {
+    ($($name:literal),* $(,)?) => {
+        vec![$(($name, image::load_from_memory(include_bytes!(concat!("../assets/ui/", $name, ".png")))
+            .map(|i| i.into_rgba8()).unwrap_or_default())),*]
+    };
+}
+
+impl Sprites {
+    fn load() -> Self {
+        Self {
+            list: sprite_list![
+                "title",
+                "stats",
+                "aptitudes",
+                "tabs",
+                "close",
+                "plate_white",
+                "plate_gold",
+                "plate_rainbow",
+                "carrot",
+                "medal",
+                "ribbon",
+                "change",
+                "share",
+                "pencil",
+                "ring",
+            ],
+        }
+    }
+
+    fn get(&self, name: &str) -> &RgbaImage {
+        &self
+            .list
+            .iter()
+            .find(|s| s.0 == name)
+            .expect("a known sprite")
+            .1
+    }
+}
+
+impl Canvas {
+    /// Lays a cut-out picture on the window with its top left corner at `x`, `y`.
+    fn sprite(&mut self, image: &RgbaImage, x: f32, y: f32) {
+        for (px, py, pixel) in image.enumerate_pixels() {
+            self.blend(
+                (x * SCALE) as i32 + px as i32,
+                (y * SCALE) as i32 + py as i32,
+                pixel.0,
+                1.0,
             );
         }
     }
-    let width = c.glyph_width("Umamusume Details", 28.0);
-    c.edged_text(
-        PANEL_W / 2.0 - width / 2.0,
-        33.0,
-        28.0,
-        (WHITE, [86, 150, 10, 255]),
-        0.9,
-        "Umamusume Details",
-    );
-}
 
-fn carrot(c: &mut Canvas) {
-    let body = rotated(
-        &[
-            (-9.0, -20.0),
-            (9.0, -20.0),
-            (4.0, 14.0),
-            (0.0, 24.0),
-            (-4.0, 14.0),
-        ],
-        43.0,
-        115.0,
-        38.0,
-    );
-    c.edged(&body, [244, 244, 248, 255], [120, 122, 134, 255], 3.0);
-    for angle in [-28.0, 0.0, 28.0] {
-        let leaf = rotated(
-            &[(0.0, -16.0), (-6.0, -28.0), (0.0, -38.0), (6.0, -28.0)],
-            43.0 + 4.0,
-            115.0 - 8.0,
-            38.0 + angle,
-        );
-        c.edged(&leaf, [226, 228, 234, 255], [120, 122, 134, 255], 2.0);
+    /// Lettering with a coloured edge round it, middle at `cx`.
+    fn halo_centered(&mut self, cx: f32, y: f32, size: f32, color: Color, halo: Color, text: &str) {
+        let width = self.glyph_width(text, size);
+        self.halo_text(cx - width / 2.0, y, size, color, halo, text);
+    }
+
+    fn halo_text(&mut self, x: f32, y: f32, size: f32, color: Color, halo: Color, text: &str) {
+        for step in 0..16 {
+            let a = step as f32 / 16.0 * std::f32::consts::TAU;
+            self.text(x + a.cos() * 1.3, y + a.sin() * 1.3, size, halo, text);
+        }
+        self.text(x, y, size, color, text);
     }
 }
 
@@ -637,134 +554,59 @@ fn medal(c: &mut Canvas, cx: f32, cy: f32, label: &str) {
     );
 }
 
-fn profile(c: &mut Canvas, uma: &StableUma, umas: &Trainees) {
+fn profile(c: &mut Canvas, sp: &Sprites, uma: &StableUma, umas: &Trainees) {
     c.round(
-        rect(0.0, TITLE_H, PANEL_W, PROFILE_BOTTOM - TITLE_H),
+        rect(0.0, 68.0, PANEL_W, 226.0),
         0.0,
         [222, 219, 213, 255],
         [206, 203, 198, 255],
     );
-    // A faint light strip near the bottom of the picture.
-    c.flat(rect(293.0, 248.0, 434.0, 27.0), 4.0, [255, 255, 255, 60]);
-    carrot(c);
+    c.sprite(sp.get("carrot"), 16.0, 78.0);
 
-    // Her picture in its gold ring.
-    c.circle(152.0, 175.0, 86.0, [236, 178, 36, 255]);
-    c.circle(152.0, 175.0, 79.0, [255, 238, 150, 255]);
-    c.circle(152.0, 175.0, 73.0, [248, 192, 52, 255]);
+    // Her picture inside the gold ring.
     c.cropped(
         &umas.picture(uma.trainee),
-        rect(76.0, 99.0, 152.0, 152.0),
+        rect(151.4 - 78.0, 181.3 - 78.0, 156.0, 156.0),
         true,
         0.1,
     );
+    c.sprite(sp.get("ring"), 56.0, 84.0);
+
+    let white = [255, 255, 255, 230];
     if let Some(rating) = uma.rating {
         c.flat(rect(72.0, 261.0, 162.0, 30.0), 15.0, [250, 247, 242, 235]);
-        c.centered(153.0, 276.0, 21.5, BROWN, &group_digits(rating));
-        medal(c, 303.0, 125.0, &ranks::rating_label(rating));
-        c.centered(303.0, 179.0, 17.5, BROWN, "Epithet");
+        c.halo_centered(153.0, 276.0, 21.5, BROWN, white, &group_digits(rating));
+        let label = ranks::rating_label(rating);
+        if label == "UG1" {
+            c.sprite(sp.get("medal"), 252.0, 74.0);
+        } else {
+            medal(c, 303.0, 125.0, &label);
+        }
+        c.halo_centered(303.0, 179.0, 17.5, BROWN, white, "Epithet");
     }
-
     if let Some(t) = umas.get(uma.trainee) {
-        c.centered(527.0, 111.0, 21.5, BROWN, &t.title);
-        c.centered(527.0, 148.0, 24.7, BROWN, &t.name);
+        c.halo_centered(527.0, 111.0, 21.5, BROWN, white, &t.title);
+        c.halo_centered(527.0, 148.0, 24.7, BROWN, white, &t.name);
     }
     c.flat(rect(350.0, 176.5, 423.0, 1.2), 0.0, [255, 255, 255, 220]);
 
-    // The epithet ribbon.
     if !uma.epithet.is_empty() {
-        let (l, r, t, b) = (363.0, 620.0, 191.0, 228.0);
-        c.polygon(
-            &[
-                (l, t),
-                (r, t),
-                (r - 12.0, (t + b) / 2.0),
-                (r, b),
-                (l, b),
-                (l + 12.0, (t + b) / 2.0),
-            ],
-            [196, 120, 0, 255],
+        c.sprite(sp.get("ribbon"), 358.0, 186.0);
+        c.heavy(true);
+        let w = c.glyph_width(&uma.epithet, 17.8);
+        c.halo_text(
+            491.0 - w / 2.0,
+            209.0,
+            17.8,
+            WHITE,
+            [190, 110, 0, 255],
+            &uma.epithet,
         );
-        c.polygon(
-            &[
-                (l + 3.0, t + 3.0),
-                (r - 3.0, t + 3.0),
-                (r - 14.0, (t + b) / 2.0),
-                (r - 3.0, b - 5.0),
-                (l + 3.0, b - 5.0),
-                (l + 14.0, (t + b) / 2.0),
-            ],
-            [255, 190, 28, 255],
-        );
-        c.flat(
-            rect(l + 14.0, t + 3.0, r - l - 28.0, 14.0),
-            0.0,
-            [255, 214, 82, 255],
-        );
-        {
-            let w = c.glyph_width(&uma.epithet, 17.8);
-            c.edged_text(
-                (l + r) / 2.0 - w / 2.0,
-                (t + b) / 2.0 - 2.0,
-                17.8,
-                (WHITE, [190, 110, 0, 255]),
-                0.7,
-                &uma.epithet,
-            );
-        }
+        c.heavy(false);
     }
-
-    // "Change", the share button and the pencil.
-    share(c);
-    let change = rect(641.0, 181.0, 134.0, 48.0);
-    c.flat(rect(641.0, 184.0, 134.0, 48.0), 24.0, [150, 140, 160, 255]);
-    c.flat(change, 24.0, [96, 88, 108, 255]);
-    c.round(
-        rect(643.0, 183.0, 130.0, 44.0),
-        22.0,
-        [255, 255, 255, 255],
-        [232, 230, 238, 255],
-    );
-    c.centered(708.0, 205.0, 21.1, BROWN, "Change");
-    c.circle(749.0, 270.0, 26.0, [96, 88, 108, 255]);
-    c.circle(749.0, 268.0, 24.0, [248, 247, 250, 255]);
-    c.circle(749.0, 268.0, 21.0, [112, 98, 100, 255]);
-    let pencil = rotated(
-        &[
-            (-3.5, -12.0),
-            (3.5, -12.0),
-            (3.5, 6.0),
-            (0.0, 12.0),
-            (-3.5, 6.0),
-        ],
-        749.0,
-        268.0,
-        45.0,
-    );
-    c.polygon(&pencil, [138, 82, 46, 255]);
-    c.polygon(
-        &rotated(&[(-3.5, 6.0), (3.5, 6.0), (0.0, 12.0)], 749.0, 268.0, 45.0),
-        [244, 214, 160, 255],
-    );
-}
-
-/// The green button with the share arrow, top right of her picture.
-fn share(c: &mut Canvas) {
-    let (x, y) = (746.0, 122.0);
-    c.circle(x, y + 2.0, 32.0, [60, 120, 10, 255]);
-    c.circle(x, y, 32.0, WHITE);
-    c.round(
-        rect(x - 28.0, y - 28.0, 56.0, 56.0),
-        28.0,
-        [150, 226, 30, 255],
-        [90, 184, 8, 255],
-    );
-    c.outline(rect(x - 12.0, y - 9.0, 24.0, 20.0), 4.0, 3.0, WHITE);
-    c.polygon(
-        &[(x + 1.0, y - 14.0), (x + 15.0, y - 3.0), (x + 1.0, y + 8.0)],
-        WHITE,
-    );
-    c.flat(rect(x - 6.0, y - 5.0, 12.0, 5.0), 1.0, WHITE);
+    c.sprite(sp.get("change"), 636.0, 176.0);
+    c.sprite(sp.get("share"), 706.0, 84.0);
+    c.sprite(sp.get("pencil"), 720.0, 240.0);
 }
 
 /// A line of some thickness through points.
@@ -812,157 +654,11 @@ fn group_digits(n: u32) -> String {
     out
 }
 
-/// The small white pictures beside the five stat names, each drawn in a 26 by 26 box.
-fn stat_icon(c: &mut Canvas, n: usize, x: f32, y: f32) {
-    let at = |pts: &[(f32, f32)]| -> Vec<(f32, f32)> {
-        pts.iter().map(|&(px, py)| (x + px, y + py)).collect()
-    };
-    let cut = [121, 213, 35, 255];
-    match n {
-        // Speed: a boot, with the stripes of its sole.
-        0 => {
-            c.polygon(
-                &at(&[
-                    (8.0, 1.0),
-                    (18.0, 0.0),
-                    (19.0, 11.0),
-                    (26.0, 15.0),
-                    (26.0, 22.0),
-                    (1.0, 22.0),
-                    (1.0, 14.0),
-                    (7.0, 12.0),
-                ]),
-                WHITE,
-            );
-            for k in 0..2 {
-                let o = k as f32 * 4.0;
-                c.polygon(
-                    &at(&[
-                        (3.0, 16.0 + o),
-                        (24.0, 16.0 + o - 1.0),
-                        (24.0, 17.2 + o),
-                        (3.0, 18.2 + o),
-                    ]),
-                    cut,
-                );
-            }
-        }
-        // Stamina: a heart.
-        1 => {
-            c.circle(x + 7.5, y + 8.0, 7.0, WHITE);
-            c.circle(x + 18.5, y + 8.0, 7.0, WHITE);
-            c.polygon(&at(&[(0.8, 10.5), (25.2, 10.5), (13.0, 24.0)]), WHITE);
-        }
-        // Power: a flexed arm.
-        2 => {
-            c.polygon(
-                &at(&[
-                    (2.0, 1.0),
-                    (10.0, 0.0),
-                    (11.0, 9.0),
-                    (16.0, 7.0),
-                    (23.0, 10.0),
-                    (25.0, 17.0),
-                    (20.0, 23.0),
-                    (1.0, 23.0),
-                ]),
-                WHITE,
-            );
-            c.polygon(
-                &at(&[(13.0, 13.0), (19.0, 11.0), (21.0, 16.0), (17.0, 19.0)]),
-                cut,
-            );
-        }
-        // Guts: a flame with a hollow in it.
-        3 => {
-            c.polygon(
-                &at(&[
-                    (13.0, 0.0),
-                    (17.0, 6.0),
-                    (22.0, 12.0),
-                    (22.0, 18.0),
-                    (18.0, 23.0),
-                    (13.0, 25.0),
-                    (8.0, 23.0),
-                    (4.0, 18.0),
-                    (4.0, 12.0),
-                    (8.0, 8.0),
-                    (9.0, 13.0),
-                    (12.0, 9.0),
-                ]),
-                WHITE,
-            );
-            c.polygon(
-                &at(&[
-                    (13.0, 12.0),
-                    (17.0, 17.0),
-                    (16.0, 21.0),
-                    (13.0, 22.0),
-                    (10.0, 21.0),
-                    (9.0, 17.0),
-                ]),
-                cut,
-            );
-        }
-        // Wit: a mortarboard and its tassel.
-        _ => {
-            c.polygon(
-                &at(&[(13.0, 1.0), (26.0, 8.0), (13.0, 15.0), (0.0, 8.0)]),
-                WHITE,
-            );
-            c.polygon(
-                &at(&[
-                    (5.0, 12.0),
-                    (13.0, 17.0),
-                    (21.0, 12.0),
-                    (21.0, 19.0),
-                    (13.0, 23.0),
-                    (5.0, 19.0),
-                ]),
-                WHITE,
-            );
-            c.flat(rect(x + 23.0, y + 9.0, 2.0, 10.0), 1.0, WHITE);
-        }
-    }
-}
-
-fn stats(c: &mut Canvas, uma: &StableUma, art: &Path) {
-    let outer = rect(18.0, STATS_TOP, PANEL_W - 36.0, 90.0);
-    c.flat(outer, 8.0, [255, 255, 255, 255]);
-    c.outline(outer, 8.0, 3.0, GREEN);
-    let column = outer.w / 5.0;
-    c.round(
-        rect(18.0, STATS_TOP, outer.w, 31.0),
-        8.0,
-        [126, 214, 40, 255],
-        [116, 208, 30, 255],
-    );
-    c.flat(
-        rect(18.0, STATS_TOP + 14.0, outer.w, 17.0),
-        0.0,
-        [121, 213, 35, 255],
-    );
-    for (n, name) in STATS.iter().enumerate() {
+fn stats(c: &mut Canvas, sp: &Sprites, uma: &StableUma, art: &Path) {
+    c.sprite(sp.get("stats"), 14.0, 303.0);
+    let column = (PANEL_W - 36.0) / 5.0;
+    for n in 0..5 {
         let x = 18.0 + n as f32 * column;
-        let group = 24.0 + 7.0 + c.glyph_width(name, 24.0);
-        let left = x + (column - group) / 2.0;
-        stat_icon(c, n, left, STATS_TOP + 5.0);
-        c.text(left + 31.0, STATS_TOP + 16.0, 24.0, WHITE, name);
-        if n > 0 {
-            // The dotted line between two columns.
-            for k in 0..14 {
-                c.flat(
-                    rect(x - 0.5, STATS_TOP + 33.0 + k as f32 * 4.6, 1.2, 2.6),
-                    0.0,
-                    [128, 200, 60, 255],
-                );
-            }
-            c.flat(
-                rect(x - 0.5, STATS_TOP + 3.0, 1.2, 28.0),
-                0.0,
-                [94, 200, 24, 255],
-            );
-        }
         let rank = ranks::stat_rank(uma.stats[n]);
         c.picture(
             &art.join(Icon::Rank(rank.picture).file_name()),
@@ -982,25 +678,15 @@ fn stats(c: &mut Canvas, uma: &StableUma, art: &Path) {
     }
 }
 
-fn aptitudes(c: &mut Canvas, uma: &StableUma, art: &Path) {
+fn aptitudes(c: &mut Canvas, sp: &Sprites, uma: &StableUma, art: &Path) {
+    c.sprite(sp.get("aptitudes"), 44.0, 410.0);
     let Some(a) = &uma.aptitudes else {
         return;
     };
-    for (row, ((label, names), grades)) in GROUPS.iter().zip(a.groups()).enumerate() {
+    for (row, grades) in a.groups().iter().enumerate() {
         let middle = 433.0 + row as f32 * 45.0;
-        c.centered(106.0, middle, 24.0, BROWN, label);
-        for (i, (name, &grade)) in names.iter().zip(grades).enumerate() {
+        for (i, &grade) in grades.iter().enumerate() {
             let x = 186.0 + i as f32 * 142.7;
-            let pill = rect(x, middle - 17.5, 134.0, 35.0);
-            c.flat(pill, 5.0, [225, 214, 200, 255]);
-            c.flat(
-                rect(x + 2.0, middle - 15.5, 130.0, 31.0),
-                3.5,
-                [252, 250, 247, 255],
-            );
-            let width = c.glyph_width(name, 19.0);
-            let left = (x + 50.0 - width / 2.0).max(x + 8.0);
-            c.text(left, middle, 19.0, BROWN, name);
             c.picture(
                 &art.join(Icon::Grade(grade).file_name()),
                 rect(x + 94.0, middle - 15.0, 30.0, 30.0),
@@ -1010,124 +696,28 @@ fn aptitudes(c: &mut Canvas, uma: &StableUma, art: &Path) {
     }
 }
 
-fn tabs(c: &mut Canvas) {
-    let strip = rect(12.0, TABS_TOP, 767.0, 46.0);
-    c.flat(
-        rect(12.0, TABS_TOP + 3.0, 767.0, 46.0),
-        23.0,
-        [186, 180, 192, 255],
-    );
-    c.flat(strip, 23.0, [150, 146, 158, 255]);
-    c.round(
-        rect(13.0, TABS_TOP + 1.0, 765.0, 43.0),
-        21.5,
-        [252, 252, 253, 255],
-        [236, 235, 240, 255],
-    );
-    c.round(
-        rect(13.0, TABS_TOP + 1.0, 255.0, 43.0),
-        21.5,
-        [146, 224, 40, 255],
-        [106, 190, 10, 255],
-    );
-    c.round(
-        rect(240.0, TABS_TOP + 1.0, 28.0, 43.0),
-        0.0,
-        [146, 224, 40, 255],
-        [106, 190, 10, 255],
-    );
-    c.flat(
-        rect(268.0, TABS_TOP + 3.0, 1.5, 39.0),
-        0.0,
-        [200, 198, 206, 255],
-    );
-    c.flat(
-        rect(524.0, TABS_TOP + 3.0, 1.5, 39.0),
-        0.0,
-        [200, 198, 206, 255],
-    );
-    let y = TABS_TOP + 23.0;
-    c.centered(143.0, y, 22.0, WHITE, "Skills");
-    c.centered(396.0, y, 22.0, BROWN, "Inspiration");
-    c.centered(647.0, y, 22.0, BROWN, "Career Info");
-}
-
 /// Brown lettering with the pale halo the game puts round skill names.
 fn halo(c: &mut Canvas, x: f32, y: f32, size: f32, text: &str) {
-    for step in 0..16 {
-        let a = step as f32 / 16.0 * std::f32::consts::TAU;
-        c.text(
-            x + a.cos() * 1.3,
-            y + a.sin() * 1.3,
-            size,
-            [255, 255, 255, 215],
-            text,
-        );
-    }
-    c.text(x, y, size, BROWN, text);
+    c.halo_text(x, y, size, BROWN, [255, 255, 255, 215], text);
 }
 
-fn plate(c: &mut Canvas, uma: &StableUma, skills: &Skills, art: &Path, id: u32, x: f32, y: f32) {
+fn plate(
+    c: &mut Canvas,
+    sp: &Sprites,
+    uma: &StableUma,
+    skills: &Skills,
+    art: &Path,
+    (id, x, y): (u32, f32, f32),
+) {
     let skill = skills.get(&id);
     let rarity = skill.map_or(1, |s| s.rarity);
     let unique = matches!(rarity, 3 | 4);
-    let (left, right, edge) = match rarity {
-        1 | 5 => (
-            [232, 229, 244, 255],
-            [188, 185, 214, 255],
-            [165, 158, 198, 255],
-        ),
-        2 => (
-            [255, 196, 52, 255],
-            [255, 238, 150, 255],
-            [226, 160, 40, 255],
-        ),
-        _ => (
-            [255, 210, 236, 255],
-            [176, 188, 255, 255],
-            [150, 130, 205, 255],
-        ),
+    let sprite = match rarity {
+        2 => "plate_gold",
+        3 | 4 => "plate_rainbow",
+        _ => "plate_white",
     };
-    if unique {
-        // Her own skill glows through the colours of a rainbow.
-        let shadow = [
-            (0.0, [176, 206, 150, 255]),
-            (0.25, [140, 190, 230, 255]),
-            (0.55, [160, 150, 225, 255]),
-            (1.0, [214, 140, 200, 255]),
-        ];
-        let rim = [
-            (0.0, [186, 236, 96, 255]),
-            (0.2, [110, 226, 226, 255]),
-            (0.45, [124, 156, 255, 255]),
-            (0.75, [190, 130, 250, 255]),
-            (1.0, [255, 120, 210, 255]),
-        ];
-        let fill = [
-            (0.0, [226, 247, 168, 255]),
-            (0.1, [190, 242, 214, 255]),
-            (0.22, [186, 232, 255, 255]),
-            (0.4, [198, 206, 255, 255]),
-            (0.62, [220, 200, 250, 255]),
-            (0.82, [244, 194, 244, 255]),
-            (1.0, [255, 176, 222, 255]),
-        ];
-        c.stops(rect(x, y + 6.0, PLATE_W, PLATE_H), 8.0, &shadow);
-        c.stops(rect(x, y, PLATE_W, PLATE_H), 8.0, &rim);
-        c.stops(
-            rect(x + 2.0, y + 2.0, PLATE_W - 4.0, PLATE_H - 4.0),
-            6.5,
-            &fill,
-        );
-    } else {
-        c.flat(rect(x, y + 6.0, PLATE_W, PLATE_H), 8.0, edge);
-        c.sideways(rect(x, y, PLATE_W, PLATE_H), 8.0, left, right);
-    }
-    c.flat(
-        rect(x + 3.0, y + 1.0, PLATE_W - 6.0, 1.5),
-        0.75,
-        [255, 255, 255, 120],
-    );
+    c.sprite(sp.get(sprite), x - 2.0, y - 2.0);
     if let Some(skill) = skill {
         c.picture(
             &art.join(Icon::Skill(skill.icon).file_name()),
@@ -1159,76 +749,66 @@ fn plate(c: &mut Canvas, uma: &StableUma, skills: &Skills, art: &Path, id: u32, 
     if let Some(level) = uma.levels.get(&id).filter(|_| unique) {
         let label = format!("Lvl {level}");
         let w = c.glyph_width(&label, 18.0);
-        halo(c, x + PLATE_W - 14.0 - w, middle, 18.0, &label);
+        halo(c, x + 363.0 - 14.0 - w, middle, 18.0, &label);
     }
-}
-
-fn close_button(c: &mut Canvas, top: f32) {
-    let b = rect(237.0, top, 318.0, 84.0);
-    c.flat(rect(b.x, b.y + 5.0, b.w, b.h), 16.0, [170, 164, 190, 255]);
-    c.flat(b, 16.0, [86, 80, 112, 255]);
-    c.round(
-        rect(b.x + 2.0, b.y + 2.0, b.w - 4.0, b.h - 4.0),
-        14.0,
-        [255, 255, 255, 255],
-        [228, 226, 234, 255],
-    );
-    // The lighter slanted band on its right.
-    c.polygon(
-        &[
-            (b.x + 210.0, b.y + 3.0),
-            (b.x + b.w - 16.0, b.y + 3.0),
-            (b.x + b.w - 3.0, b.y + 16.0),
-            (b.x + b.w - 3.0, b.y + b.h - 5.0),
-            (b.x + 150.0, b.y + b.h - 5.0),
-        ],
-        [255, 255, 255, 140],
-    );
-    c.centered(396.0, top + 44.0, 29.0, BROWN, "Close");
 }
 
 /// Draws the window and returns it as a picture with a see-through outside.
 pub fn render(uma: &StableUma, umas: &Trainees, skills: &Skills, art: &Path) -> Result<RgbaImage> {
+    let sp = Sprites::load();
     let list = ordered(uma, skills);
     let rows = list.len().div_ceil(2).max(1);
-    let list_height = LIST_PAD + rows as f32 * ROW_STEP - (ROW_STEP - PLATE_H - 6.0) + 6.0;
-    let button_top = LIST_TOP + list_height + 39.0;
-    let height = button_top + 84.0 + 34.0;
+    let last_plate = FIRST_PLATE + (rows - 1) as f32 * ROW_STEP;
+    let list_bottom = last_plate + PLATE_H + 5.0;
+    let button_top = list_bottom + 39.0;
+    let height = (button_top + 84.0 + 34.0).round();
     let mut c = Canvas::new((PANEL_W * SCALE) as u32, (height * SCALE) as u32)?;
 
-    // The window and its edge.
     c.flat(rect(0.0, 0.0, PANEL_W, height), 14.0, [198, 195, 198, 255]);
     c.flat(
         rect(1.0, 1.0, PANEL_W - 2.0, height - 2.0),
         13.0,
         [226, 225, 226, 255],
     );
-    c.flat(rect(2.0, 2.0, PANEL_W - 4.0, height - 4.0), 12.0, WHITE);
-    title_bar(&mut c);
-    profile(&mut c, uma, umas);
-    stats(&mut c, uma, art);
-    aptitudes(&mut c, uma, art);
+    c.flat(
+        rect(2.0, 2.0, PANEL_W - 4.0, height - 4.0),
+        12.0,
+        [250, 251, 250, 255],
+    );
+    profile(&mut c, &sp, uma, umas);
+    c.sprite(sp.get("title"), 0.0, 0.0);
+    stats(&mut c, &sp, uma, art);
+    aptitudes(&mut c, &sp, uma, art);
     arrows(&mut c);
-    tabs(&mut c);
+    c.sprite(sp.get("tabs"), 8.0, 559.0);
 
     c.flat(
-        rect(12.0, LIST_TOP, PANEL_W - 24.0, list_height),
+        rect(12.0, LIST_TOP, PANEL_W - 24.0, list_bottom - LIST_TOP),
         8.0,
-        [242, 243, 242, 255],
+        [244, 245, 244, 255],
     );
     for (n, &id) in list.iter().enumerate() {
         let (col, row) = (n % 2, n / 2);
         plate(
             &mut c,
+            &sp,
             uma,
             skills,
             art,
-            id,
-            24.0 + col as f32 * 378.0,
-            LIST_TOP + LIST_PAD + row as f32 * ROW_STEP,
+            (
+                id,
+                24.0 + col as f32 * 378.0,
+                FIRST_PLATE + row as f32 * ROW_STEP,
+            ),
         );
     }
-    close_button(&mut c, button_top);
+    c.sprite(sp.get("close"), 229.0, button_top - 7.0);
+    // Pictures cut from the screenshots bring their corners along; trim them to the window's shape.
+    let window = rect(0.0, 0.0, PANEL_W * SCALE, height * SCALE);
+    for (x, y, pixel) in c.image.enumerate_pixels_mut() {
+        let keep = inside(window, 13.0 * SCALE, x as f32 + 0.5, y as f32 + 0.5);
+        pixel.0[3] = (f32::from(pixel.0[3]) * keep) as u8;
+    }
     Ok(c.image)
 }
 
