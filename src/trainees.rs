@@ -101,8 +101,16 @@ pub struct Uma {
     pub owned: bool,
 }
 
+/// Items ticked off in the list of everything still needed, and the Umas it was made for.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Done {
+    pub items: std::collections::BTreeSet<u32>,
+    pub umas: std::collections::BTreeSet<u32>,
+}
+
 pub struct Trainees {
     dir: PathBuf,
+    pub done: Done,
     pub all: Vec<Trainee>,
     /// What screenshots and the player have said, by trainee id.
     pub mine: BTreeMap<u32, Uma>,
@@ -121,6 +129,7 @@ impl Trainees {
         fs::create_dir_all(dir.join("umas"))?;
         Ok(Self {
             dir: dir.to_owned(),
+            done: load(&dir.join("needs_done.json")).unwrap_or_default(),
             all: load(&dir.join("trainees.json"))?,
             mine: load(&dir.join("my_umas.json"))?,
         })
@@ -134,6 +143,10 @@ impl Trainees {
         save(&self.dir.join("trainees.json"), &all)?;
         self.all = all;
         Ok(self.released().count())
+    }
+
+    pub fn save_done(&self) -> Result<()> {
+        save(&self.dir.join("needs_done.json"), &self.done)
     }
 
     pub fn save_mine(&self) -> Result<()> {

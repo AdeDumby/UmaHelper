@@ -216,7 +216,24 @@ fn grouped(n: u32) -> String {
 
 /// The costs one to a line: its icon with some room round it, then its name, then how many.
 pub fn show(ui: &mut egui::Ui, art: &mut Art, art_dir: &Path, upgrades: &Upgrades, costs: &[Cost]) {
+    show_ticking(ui, art, art_dir, upgrades, costs, None);
+}
+
+/// The same, with a box on the left of each line. Ticking one adds it to `ticked`, and
+/// lines already in there aren't shown. Says whether something was ticked.
+pub fn show_ticking(
+    ui: &mut egui::Ui,
+    art: &mut Art,
+    art_dir: &Path,
+    upgrades: &Upgrades,
+    costs: &[Cost],
+    mut ticked: Option<&mut std::collections::BTreeSet<u32>>,
+) -> bool {
+    let mut changed = false;
     for &(item, count) in costs {
+        if ticked.as_ref().is_some_and(|t| t.contains(&item)) {
+            continue;
+        }
         let icon = Icon::Item(item);
         let name = upgrades.names.get(&item).map_or("?", String::as_str);
         let texture = icon
@@ -224,7 +241,15 @@ pub fn show(ui: &mut egui::Ui, art: &mut Art, art_dir: &Path, upgrades: &Upgrade
             .then(|| art.get(ui.ctx(), art_dir.to_owned(), icon))
             .flatten();
         ui.horizontal(|ui| {
-            ui.add_space(4.0);
+            if let Some(ticked) = ticked.as_mut() {
+                let mut done = false;
+                if ui.checkbox(&mut done, "").changed() && done {
+                    ticked.insert(item);
+                    changed = true;
+                }
+            } else {
+                ui.add_space(4.0);
+            }
             let size = egui::vec2(32.0, 32.0);
             if let Some(texture) = texture {
                 ui.add(egui::Image::new(&texture).fit_to_exact_size(size));
@@ -238,6 +263,7 @@ pub fn show(ui: &mut egui::Ui, art: &mut Art, art_dir: &Path, upgrades: &Upgrade
             });
         });
     }
+    changed
 }
 
 #[cfg(test)]

@@ -272,12 +272,13 @@ impl UmasPage {
     fn everything_needed(
         &mut self,
         ui: &mut egui::Ui,
-        umas: &Trainees,
+        umas: &mut Trainees,
         art_dir: &Path,
         upgrades: &Upgrades,
     ) {
         let (mut next, mut all) = (Vec::new(), Vec::new());
-        let (mut owned, mut climbing, mut unknown) = (0, 0, 0);
+        let (mut owned, mut unknown) = (0, 0);
+        let mut climbing = std::collections::BTreeSet::new();
         for (id, uma) in umas.mine.iter().filter(|(_, u)| u.owned) {
             owned += 1;
             let Some(level) = uma.potential else {
@@ -288,35 +289,69 @@ impl UmasPage {
                 continue;
             }
             if let Some((step, rest)) = upgrades.potential_needs(*id, level) {
-                climbing += 1;
+                climbing.insert(*id);
                 upgrades::merge(&mut next, &step);
                 upgrades::merge(&mut all, &rest);
             }
         }
-        ui.strong("Click an Uma to see her here.");
-        ui.separator();
-        ui.strong("Raising every Uma you have to potential 5");
-        if owned == 0 {
-            ui.label("You don't have any Uma yet.");
-            return;
+        // Ticked items come back when an Uma joins the list.
+        if climbing != umas.done.umas {
+            if !climbing.is_subset(&umas.done.umas) {
+                umas.done.items.clear();
+            }
+            umas.done.umas.clone_from(&climbing);
+            if let Err(e) = umas.save_done() {
+                self.status = format!("Couldn't save: {e:#}");
+            }
         }
-        ui.label(format!(
-            "{climbing} of your {owned} Umas still have a way to go."
-        ));
-        if unknown > 0 {
-            ui.label(format!(
-                "{unknown} have no potential set, and are left out."
-            ));
-        }
-        if all.is_empty() {
-            return;
-        }
-        ui.add_space(4.0);
-        ui.strong("For one step each");
-        upgrades::show(ui, &mut self.art, art_dir, upgrades, &next);
-        ui.add_space(4.0);
-        ui.strong("For all of it");
-        upgrades::show(ui, &mut self.art, art_dir, upgrades, &all);
+        egui::ScrollArea::vertical()
+            .id_salt("everything_needed")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                ui.strong("Click an Uma to see her here.");
+                ui.separator();
+                ui.strong("Raising every Uma you have to potential 5");
+                if owned == 0 {
+                    ui.label("You don't have any Uma yet.");
+                    return;
+                }
+                ui.label(format!(
+                    "{} of your {owned} Umas still have a way to go.",
+                    climbing.len()
+                ));
+                if unknown > 0 {
+                    ui.label(format!(
+                        "{unknown} have no potential set, and are left out."
+                    ));
+                }
+                if all.is_empty() {
+                    return;
+                }
+                let mut changed = false;
+                ui.add_space(4.0);
+                ui.strong("For one step each");
+                changed |= upgrades::show_ticking(
+                    ui,
+                    &mut self.art,
+                    art_dir,
+                    upgrades,
+                    &next,
+                    Some(&mut umas.done.items),
+                );
+                ui.add_space(4.0);
+                ui.strong("For all of it");
+                changed |= upgrades::show_ticking(
+                    ui,
+                    &mut self.art,
+                    art_dir,
+                    upgrades,
+                    &all,
+                    Some(&mut umas.done.items),
+                );
+                if changed && let Err(e) = umas.save_done() {
+                    self.status = format!("Couldn't save: {e:#}");
+                }
+            });
     }
 
     /// Loaded when first shown.
