@@ -99,8 +99,7 @@ struct Row {
     suits: Suits,
     /// In metres, for the deck's race.
     value: f32,
-    /// Skill points, before and after the best hint discount.
-    cost: Option<u32>,
+    /// Skill points to get it: after the best hint discount, 0 if it comes free.
     best_cost: Option<u32>,
     average_hint: f32,
     /// The Uma first, then the cards in the deck's order.
@@ -187,7 +186,6 @@ fn gather(cards: &Cards, umas: &Trainees, trainee: u32, saved: &SavedDeck) -> Ve
                 id,
                 suits: deck::suits(&cards.skills, id, saved.build),
                 value: skill_score::value(&cards.skills, id, saved.build),
-                cost,
                 best_cost,
                 average_hint,
                 from,
@@ -209,9 +207,9 @@ fn effect(cards: &Cards, id: u32) -> String {
     })
 }
 
-const NAME_WIDTH: f32 = 250.0;
+const NAME_WIDTH: f32 = 270.0;
 const FIGURE_WIDTH: f32 = 66.0;
-const ROW_HEIGHT: f32 = 34.0;
+const ROW_HEIGHT: f32 = 38.0;
 
 impl Review {
     pub fn show(&mut self, ui: &mut egui::Ui, library: &Library, cards: &Cards, umas: &Trainees) {
@@ -465,7 +463,9 @@ impl Review {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.set_min_size(vec2(NAME_WIDTH, ROW_HEIGHT));
+                    ui.add_space(4.0);
                     skills::draw_icon(ui, skill);
+                    ui.add_space(6.0);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let dim = row.suits == Suits::No;
@@ -476,6 +476,7 @@ impl Review {
                         let label = ui.add(
                             egui::Label::new(
                                 egui::RichText::new(skills::name(&cards.skills, row.id))
+                                    .size(15.0)
                                     .color(color),
                             )
                             .truncate(),
@@ -488,7 +489,8 @@ impl Review {
                             line = format!("Made for it · {line}");
                         }
                         ui.add(
-                            egui::Label::new(egui::RichText::new(line).small().weak()).truncate(),
+                            egui::Label::new(egui::RichText::new(line).size(12.0).weak())
+                                .truncate(),
                         );
                     });
                 },
@@ -506,11 +508,8 @@ impl Review {
             figure(ui, format!("{:+.1} m", row.value));
             figure(
                 ui,
-                match (row.cost, row.best_cost) {
-                    (Some(c), Some(b)) if b != c => format!("{c}→{b}"),
-                    (Some(c), _) => c.to_string(),
-                    _ => "?".to_owned(),
-                },
+                row.best_cost
+                    .map_or_else(|| "?".to_owned(), |c| c.to_string()),
             );
             figure(
                 ui,
@@ -528,7 +527,7 @@ impl Review {
                         ui.set_min_size(vec2(source_width, ROW_HEIGHT));
                         if source.any() {
                             ui.add(
-                                egui::Label::new(egui::RichText::new(source.text()).small())
+                                egui::Label::new(egui::RichText::new(source.text()).size(13.0))
                                     .truncate(),
                             );
                         }
